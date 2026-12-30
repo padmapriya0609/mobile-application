@@ -40,6 +40,9 @@ Endpoints:
 - `GET /children/:id/allergies`
 - `POST /children/:id/allergies`
 - `PUT /children/:childId/allergies/:allergyId`
+- `GET /children/:id/medical-history`
+- `POST /children/:id/medical-history`
+- `PUT /children/:childId/medical-history/:historyId`
 - `GET /children/:id/temperatures`
 - `POST /children/:id/temperatures`
 

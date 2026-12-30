@@ -571,6 +571,199 @@ app.put('/children/:id/sleep', authenticate, async (request, response) => {
   }
 });
 
+function validateMedicalHistoryBody(body) {
+  const type =
+    typeof body.type === 'string' ? body.type : '';
+  const title =
+    typeof body.title === 'string' ? body.title.trim().slice(0, 150) : '';
+  const description =
+    typeof body.description === 'string'
+      ? body.description.trim().slice(0, 1000)
+      : '';
+  const occurredOn =
+    typeof body.occurredOn === 'string' ? body.occurredOn : null;
+  const resolvedOn =
+    typeof body.resolvedOn === 'string' ? body.resolvedOn : null;
+  const provider =
+    typeof body.provider === 'string'
+      ? body.provider.trim().slice(0, 150)
+      : '';
+  const hospital =
+    typeof body.hospital === 'string'
+      ? body.hospital.trim().slice(0, 150)
+      : '';
+  const status =
+    typeof body.status === 'string' ? body.status : '';
+  const notes =
+    typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) : '';
+
+  if (!['Illness', 'Surgery', 'Medical condition'].includes(type)) {
+    return { message: 'Record type is invalid' };
+  }
+  if (title.length < 2) {
+    return { message: 'A name or title is required' };
+  }
+  if (!['Active', 'Resolved', 'Ongoing', 'Unknown'].includes(status)) {
+    return { message: 'Status is invalid' };
+  }
+  for (const dateValue of [occurredOn, resolvedOn]) {
+    if (dateValue !== null) {
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(dateValue) ||
+        dateValue > new Date().toISOString().slice(0, 10)
+      ) {
+        return { message: 'Dates must be valid and cannot be in the future' };
+      }
+    }
+  }
+  if (
+    occurredOn &&
+    resolvedOn &&
+    resolvedOn < occurredOn
+  ) {
+    return { message: 'Resolved date cannot be before the occurred date' };
+  }
+
+  return {
+    value: {
+      type,
+      title,
+      description,
+      occurredOn,
+      resolvedOn,
+      provider,
+      hospital,
+      status,
+      notes,
+    },
+  };
+}
+
+app.get('/children/:id/medical-history', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  try {
+    const [children] = await pool.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    const [rows] = await pool.execute(
+      'SELECT id, record_type AS type, title, description, DATE_FORMAT(occurred_on, "%Y-%m-%d") AS occurredOn, DATE_FORMAT(resolved_on, "%Y-%m-%d") AS resolvedOn, provider, hospital, status, notes FROM child_medical_history WHERE child_id = ? ORDER BY COALESCE(occurred_on, "1900-01-01") DESC, id DESC',
+      [childId],
+    );
+    return response.json({ records: rows });
+  } catch (error) {
+    console.error('Could not load medical history:', error);
+    return response.status(500).json({
+      message: 'Medical history could not be loaded',
+    });
+  }
+});
+
+app.post('/children/:id/medical-history', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+  const validation = validateMedicalHistoryBody(request.body);
+  if (validation.message) {
+    return response.status(422).json({ message: validation.message });
+  }
+
+  const value = validation.value;
+  try {
+    const [children] = await pool.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    const [result] = await pool.execute(
+      'INSERT INTO child_medical_history (child_id, record_type, title, description, occurred_on, resolved_on, provider, hospital, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        childId,
+        value.type,
+        value.title,
+        value.description || null,
+        value.occurredOn,
+        value.resolvedOn,
+        value.provider || null,
+        value.hospital || null,
+        value.status,
+        value.notes || null,
+      ],
+    );
+    return response.status(201).json({
+      message: 'Medical history added',
+      historyId: result.insertId,
+    });
+  } catch (error) {
+    console.error('Could not save medical history:', error);
+    return response.status(500).json({
+      message: 'Medical history could not be saved',
+    });
+  }
+});
+
+app.put('/children/:childId/medical-history/:historyId', authenticate, async (request, response) => {
+  const childId = Number(request.params.childId);
+  const historyId = Number(request.params.historyId);
+  if (
+    !Number.isInteger(childId) ||
+    childId < 1 ||
+    !Number.isInteger(historyId) ||
+    historyId < 1
+  ) {
+    return response.status(400).json({ message: 'Invalid medical history ID' });
+  }
+
+  const validation = validateMedicalHistoryBody(request.body);
+  if (validation.message) {
+    return response.status(422).json({ message: validation.message });
+  }
+  const value = validation.value;
+
+  try {
+    const [result] = await pool.execute(
+      'UPDATE child_medical_history mh JOIN children c ON c.id = mh.child_id SET mh.record_type = ?, mh.title = ?, mh.description = ?, mh.occurred_on = ?, mh.resolved_on = ?, mh.provider = ?, mh.hospital = ?, mh.status = ?, mh.notes = ? WHERE mh.id = ? AND mh.child_id = ? AND c.parent_id = ?',
+      [
+        value.type,
+        value.title,
+        value.description || null,
+        value.occurredOn,
+        value.resolvedOn,
+        value.provider || null,
+        value.hospital || null,
+        value.status,
+        value.notes || null,
+        historyId,
+        childId,
+        request.parentId,
+      ],
+    );
+    if (result.affectedRows === 0) {
+      return response.status(404).json({
+        message: 'Medical history record not found',
+      });
+    }
+    return response.json({ message: 'Medical history updated' });
+  } catch (error) {
+    console.error('Could not update medical history:', error);
+    return response.status(500).json({
+      message: 'Medical history could not be updated',
+    });
+  }
+});
+
 app.get('/children/:id/allergies', authenticate, async (request, response) => {
   const childId = Number(request.params.id);
   if (!Number.isInteger(childId) || childId < 1) {
