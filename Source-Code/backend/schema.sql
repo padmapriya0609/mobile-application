@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS child_symptoms (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     child_id BIGINT UNSIGNED NOT NULL,
     symptom VARCHAR(150) NOT NULL,
+    description VARCHAR(500) NULL,
+    observation_details VARCHAR(500) NULL,
     severity VARCHAR(20) NOT NULL,
     notes VARCHAR(500) NULL,
     recorded_at DATETIME NOT NULL,

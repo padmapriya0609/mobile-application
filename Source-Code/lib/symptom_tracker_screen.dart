@@ -8,6 +8,8 @@ class SymptomRecord {
   const SymptomRecord({
     required this.id,
     required this.symptom,
+    required this.description,
+    required this.observationDetails,
     required this.severity,
     required this.notes,
     required this.recordedAt,
@@ -15,6 +17,8 @@ class SymptomRecord {
 
   final int id;
   final String symptom;
+  final String? description;
+  final String? observationDetails;
   final String severity;
   final String? notes;
   final String recordedAt;
@@ -44,9 +48,12 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
   static const navy = Color(0xFF183B66);
 
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final TextEditingController _descriptionController = TextEditingController();
+  final TextEditingController _observationController = TextEditingController();
   final TextEditingController _notesController = TextEditingController();
   final Set<String> _selectedSymptoms = {};
   String _severity = 'Mild';
+  DateTime _recordedAt = DateTime.now();
   bool _isSaving = false;
   bool _isLoading = true;
   List<SymptomRecord> _records = [];
@@ -59,6 +66,8 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
 
   @override
   void dispose() {
+    _descriptionController.dispose();
+    _observationController.dispose();
     _notesController.dispose();
     super.dispose();
   }
@@ -109,6 +118,8 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
               (row) => SymptomRecord(
                 id: int.parse(row['id'].toString()),
                 symptom: row['symptom'].toString(),
+                description: row['description']?.toString(),
+                observationDetails: row['observationDetails']?.toString(),
                 severity: row['severity'].toString(),
                 notes: row['notes']?.toString(),
                 recordedAt: row['recordedAt'].toString(),
@@ -145,15 +156,21 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
         '/children/${widget.childId}/symptoms',
         body: {
           'symptoms': _selectedSymptoms.toList(),
+          'description': _descriptionController.text.trim(),
+          'observationDetails': _observationController.text.trim(),
           'severity': _severity,
           'notes': _notesController.text.trim(),
+          'recordedAt': _recordedAt.toIso8601String(),
         },
       );
       if (!mounted) return;
       setState(() {
         _selectedSymptoms.clear();
+        _descriptionController.clear();
+        _observationController.clear();
         _notesController.clear();
         _severity = 'Mild';
+        _recordedAt = DateTime.now();
       });
       await _loadRecords();
       if (!mounted) return;
@@ -251,6 +268,28 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
                     ),
                     const SizedBox(height: 16),
                     TextField(
+                      controller: _descriptionController,
+                      maxLines: 3,
+                      maxLength: 500,
+                      decoration: const InputDecoration(
+                        labelText: 'Symptom description',
+                        alignLabelWithHint: true,
+                        hintText: 'Describe how the symptoms appear',
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _observationController,
+                      maxLines: 3,
+                      maxLength: 500,
+                      decoration: const InputDecoration(
+                        labelText: 'Observation details',
+                        alignLabelWithHint: true,
+                        hintText: 'When it started, triggers, or behavior observed',
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
                       controller: _notesController,
                       maxLines: 4,
                       maxLength: 500,
@@ -261,6 +300,38 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final date = await showDatePicker(
+                          context: context,
+                          initialDate: _recordedAt,
+                          firstDate: DateTime(2020),
+                          lastDate: DateTime.now(),
+                        );
+                        if (date == null) return;
+                        if (!mounted) return;
+                        final time = await showTimePicker(
+                          context: context,
+                          initialTime: TimeOfDay.fromDateTime(_recordedAt),
+                        );
+                        if (time == null) return;
+                        setState(() {
+                          _recordedAt = DateTime(
+                            date.year,
+                            date.month,
+                            date.day,
+                            time.hour,
+                            time.minute,
+                          );
+                        });
+                      },
+                      icon: const Icon(Icons.calendar_month_outlined),
+                      label: Text(
+                        '${_recordedAt.year}-${_recordedAt.month.toString().padLeft(2, '0')}-${_recordedAt.day.toString().padLeft(2, '0')} '
+                        '${_recordedAt.hour.toString().padLeft(2, '0')}:${_recordedAt.minute.toString().padLeft(2, '0')}',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     SizedBox(
                       width: double.infinity,
                       height: 52,
@@ -325,10 +396,11 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
                     ),
                     subtitle: Text(
                       '${record.severity}  |  ${record.recordedAt}'
+                      '${record.description == null || record.description!.isEmpty ? '' : '\nDescription: ${record.description}'}'
+                      '${record.observationDetails == null || record.observationDetails!.isEmpty ? '' : '\nObservations: ${record.observationDetails}'}'
                       '${record.notes == null || record.notes!.isEmpty ? '' : '\n${record.notes}'}',
                     ),
-                    isThreeLine:
-                        record.notes != null && record.notes!.isNotEmpty,
+                    isThreeLine: true,
                   ),
                 ),
               ),
