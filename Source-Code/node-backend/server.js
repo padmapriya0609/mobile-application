@@ -366,6 +366,87 @@ app.get('/children/:id/dashboard', authenticate, async (request, response) => {
   }
 });
 
+app.get('/children/:id/temperatures', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  try {
+    const [children] = await pool.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    const [rows] = await pool.execute(
+      'SELECT id, temperature_celsius AS temperatureCelsius, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_temperature_readings WHERE child_id = ? ORDER BY recorded_at DESC, id DESC',
+      [childId],
+    );
+    return response.json({ temperatures: rows });
+  } catch (error) {
+    console.error('Could not load temperature records:', error);
+    return response.status(500).json({
+      message: 'Temperature records could not be loaded',
+    });
+  }
+});
+
+app.post('/children/:id/temperatures', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  const celsius = Number(request.body.temperatureCelsius);
+  const recordedAtValue =
+    typeof request.body.recordedAt === 'string'
+      ? new Date(request.body.recordedAt)
+      : new Date();
+
+  if (!Number.isFinite(celsius) || celsius < 30 || celsius > 45) {
+    return response.status(422).json({
+      message: 'Temperature must be between 30 and 45 degrees Celsius',
+    });
+  }
+  if (
+    Number.isNaN(recordedAtValue.getTime()) ||
+    recordedAtValue > new Date()
+  ) {
+    return response.status(422).json({
+      message: 'Temperature date and time must be valid and cannot be in the future',
+    });
+  }
+
+  try {
+    const [children] = await pool.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    const recordedAt =
+      recordedAtValue.toISOString().slice(0, 19).replace('T', ' ');
+    const [result] = await pool.execute(
+      'INSERT INTO child_temperature_readings (child_id, temperature_celsius, recorded_at) VALUES (?, ?, ?)',
+      [childId, celsius.toFixed(1), recordedAt],
+    );
+    return response.status(201).json({
+      message: 'Temperature recorded',
+      temperatureId: result.insertId,
+    });
+  } catch (error) {
+    console.error('Could not save temperature record:', error);
+    return response.status(500).json({
+      message: 'Temperature could not be recorded',
+    });
+  }
+});
+
 app.get('/children/:id/symptoms', authenticate, async (request, response) => {
   const childId = Number(request.params.id);
   if (!Number.isInteger(childId) || childId < 1) {

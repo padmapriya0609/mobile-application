@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'symptom_tracker_screen.dart';
+import 'temperature_tracker_screen.dart';
 
 class ChildRecord {
   const ChildRecord({
@@ -359,6 +360,21 @@ class _ChildProfilesScreenState extends State<ChildProfilesScreen> {
       Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => SymptomTrackerScreen(
+            childId: selected.id,
+            childName: selected.name,
+          ),
+        ),
+      );
+      return;
+    }
+    if (title == 'Temperature') {
+      final selected = _children.firstWhere(
+        (child) => child.id == _selectedChildId,
+        orElse: () => _children.first,
+      );
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => TemperatureTrackerScreen(
             childId: selected.id,
             childName: selected.name,
           ),

@@ -31,5 +31,7 @@ Endpoints:
 - `GET /children/:id/symptoms`
 - `POST /children/:id/symptoms`
 - `PUT /children/:childId/symptoms/:symptomId`
+- `GET /children/:id/temperatures`
+- `POST /children/:id/temperatures`
 
 For production, replace the development reset-token logging with an email provider.
