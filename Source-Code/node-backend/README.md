@@ -23,5 +23,9 @@ Endpoints:
 - `POST /auth/logout`
 - `POST /auth/forgot-password`
 - `POST /auth/reset-password`
+- `GET /children`
+- `POST /children`
+- `PUT /children/:id`
+- `DELETE /children/:id`
 
 For production, replace the development reset-token logging with an email provider.

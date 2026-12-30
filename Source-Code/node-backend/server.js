@@ -18,7 +18,7 @@ app.use(express.json({ limit: '16kb' }));
 app.use(
   cors({
     origin: process.env.CORS_ORIGIN || false,
-    methods: ['GET', 'POST'],
+    methods: ['GET', 'POST', 'PUT', 'DELETE'],
   }),
 );
 
@@ -51,6 +51,89 @@ function validateConfig() {
 
 function normalizeEmail(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+async function authenticate(request, response, next) {
+  const authorization = request.headers.authorization || '';
+  const token = authorization.startsWith('Bearer ')
+    ? authorization.slice(7)
+    : '';
+
+  if (!token) {
+    return response.status(401).json({ message: 'Authorization token required' });
+  }
+
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, {
+      issuer: 'little-lights',
+    });
+    const [sessions] = await pool.execute(
+      'SELECT 1 FROM auth_sessions WHERE jti = ? AND parent_id = ? AND expires_at > UTC_TIMESTAMP() LIMIT 1',
+      [decoded.jti, decoded.sub],
+    );
+    if (!sessions.length) {
+      return response.status(401).json({ message: 'Invalid or expired session' });
+    }
+    request.parentId = Number(decoded.sub);
+    return next();
+  } catch (_error) {
+    return response.status(401).json({ message: 'Invalid or expired session' });
+  }
+}
+
+function calculateAge(dateOfBirth) {
+  const today = new Date();
+  let age = today.getUTCFullYear() - dateOfBirth.getUTCFullYear();
+  const beforeBirthday =
+    today.getUTCMonth() < dateOfBirth.getUTCMonth() ||
+    (today.getUTCMonth() === dateOfBirth.getUTCMonth() &&
+      today.getUTCDate() < dateOfBirth.getUTCDate());
+  if (beforeBirthday) age -= 1;
+  return age;
+}
+
+function validateChild(body) {
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  const gender =
+    typeof body.gender === 'string' ? body.gender.trim() : '';
+  const dateOfBirth =
+    typeof body.dateOfBirth === 'string' ? body.dateOfBirth.trim() : '';
+
+  if (name.length < 2 || name.length > 100) {
+    return { message: 'Child name must be between 2 and 100 characters' };
+  }
+  if (!['Male', 'Female', 'Other'].includes(gender)) {
+    return { message: 'Gender must be Male, Female, or Other' };
+  }
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(dateOfBirth)) {
+    return { message: 'Date of birth must use YYYY-MM-DD format' };
+  }
+
+  const birthDate = new Date(`${dateOfBirth}T00:00:00Z`);
+  if (
+    Number.isNaN(birthDate.getTime()) ||
+    birthDate.toISOString().slice(0, 10) !== dateOfBirth
+  ) {
+    return { message: 'Enter a valid date of birth' };
+  }
+  const today = new Date();
+  if (birthDate > today) {
+    return { message: 'Date of birth cannot be in the future' };
+  }
+
+  const calculatedAge = calculateAge(birthDate);
+  if (calculatedAge < 0 || calculatedAge > 120) {
+    return { message: 'Enter a valid age for the child' };
+  }
+
+  return {
+    value: {
+      name,
+      age: calculatedAge,
+      gender,
+      dateOfBirth,
+    },
+  };
 }
 
 app.get('/health', (_request, response) => {
@@ -215,6 +298,7 @@ app.post('/auth/logout', async (request, response) => {
     const decoded = jwt.verify(token, process.env.JWT_SECRET, {
       issuer: 'little-lights',
     });
+
     await pool.execute(
       'DELETE FROM auth_sessions WHERE jti = ? AND parent_id = ?',
       [decoded.jti, decoded.sub],
@@ -222,6 +306,98 @@ app.post('/auth/logout', async (request, response) => {
     return response.json({ message: 'Logged out successfully' });
   } catch (_error) {
     return response.status(401).json({ message: 'Invalid or expired session' });
+  }
+});
+
+app.get('/children', authenticate, async (request, response) => {
+  try {
+    const [rows] = await pool.execute(
+      'SELECT id, name, age, gender, DATE_FORMAT(date_of_birth, "%Y-%m-%d") AS dateOfBirth, created_at, updated_at FROM children WHERE parent_id = ? ORDER BY created_at DESC',
+      [request.parentId],
+    );
+    return response.json({ children: rows });
+  } catch (error) {
+    console.error('Could not list children:', error);
+    return response.status(500).json({
+      message: 'Child profiles could not be loaded',
+    });
+  }
+});
+
+app.post('/children', authenticate, async (request, response) => {
+  const validation = validateChild(request.body);
+  if (validation.message) {
+    return response.status(422).json({ message: validation.message });
+  }
+
+  const { name, age, gender, dateOfBirth } = validation.value;
+  try {
+    const [result] = await pool.execute(
+      'INSERT INTO children (parent_id, name, age, gender, date_of_birth) VALUES (?, ?, ?, ?, ?)',
+      [request.parentId, name, age, gender, dateOfBirth],
+    );
+    return response.status(201).json({
+      child: { id: result.insertId, name, age, gender, dateOfBirth },
+    });
+  } catch (error) {
+    console.error('Could not create child:', error);
+    return response.status(500).json({
+      message: 'Child profile could not be created',
+    });
+  }
+});
+
+app.put('/children/:id', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  const validation = validateChild(request.body);
+  if (validation.message) {
+    return response.status(422).json({ message: validation.message });
+  }
+
+  const { name, age, gender, dateOfBirth } = validation.value;
+  try {
+    const [result] = await pool.execute(
+      'UPDATE children SET name = ?, age = ?, gender = ?, date_of_birth = ? WHERE id = ? AND parent_id = ?',
+      [name, age, gender, dateOfBirth, childId, request.parentId],
+    );
+    if (result.affectedRows === 0) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+    return response.json({
+      child: { id: childId, name, age, gender, dateOfBirth },
+    });
+  } catch (error) {
+    console.error('Could not update child:', error);
+    return response.status(500).json({
+      message: 'Child profile could not be updated',
+    });
+  }
+});
+
+app.delete('/children/:id', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  try {
+    const [result] = await pool.execute(
+      'DELETE FROM children WHERE id = ? AND parent_id = ?',
+      [childId, request.parentId],
+    );
+    if (result.affectedRows === 0) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+    return response.json({ message: 'Child profile deleted successfully' });
+  } catch (error) {
+    console.error('Could not delete child:', error);
+    return response.status(500).json({
+      message: 'Child profile could not be deleted',
+    });
   }
 });
 
