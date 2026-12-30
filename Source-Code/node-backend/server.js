@@ -571,6 +571,114 @@ app.put('/children/:id/sleep', authenticate, async (request, response) => {
   }
 });
 
+app.get('/children/:id/medications', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  try {
+    const [children] = await pool.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    const [rows] = await pool.execute(
+      'SELECT id, medicine_name AS medicineName, prescribed_dosage AS prescribedDosage, DATE_FORMAT(given_at, "%Y-%m-%d %H:%i") AS givenAt, prescriber, notes FROM child_medication_records WHERE child_id = ? ORDER BY given_at DESC, id DESC',
+      [childId],
+    );
+    return response.json({ records: rows });
+  } catch (error) {
+    console.error('Could not load medication records:', error);
+    return response.status(500).json({
+      message: 'Medication history could not be loaded',
+    });
+  }
+});
+
+app.post('/children/:id/medications', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  const medicineName =
+    typeof request.body.medicineName === 'string'
+      ? request.body.medicineName.trim().slice(0, 150)
+      : '';
+  const prescribedDosage =
+    typeof request.body.prescribedDosage === 'string'
+      ? request.body.prescribedDosage.trim().slice(0, 100)
+      : '';
+  const prescriber =
+    typeof request.body.prescriber === 'string'
+      ? request.body.prescriber.trim().slice(0, 150)
+      : '';
+  const notes =
+    typeof request.body.notes === 'string'
+      ? request.body.notes.trim().slice(0, 500)
+      : '';
+  const givenAtValue =
+    typeof request.body.givenAt === 'string'
+      ? new Date(request.body.givenAt)
+      : new Date();
+
+  if (medicineName.length < 2) {
+    return response.status(422).json({
+      message: 'Medicine name is required',
+    });
+  }
+  if (!prescribedDosage) {
+    return response.status(422).json({
+      message: 'Prescribed dosage is required',
+    });
+  }
+  if (
+    Number.isNaN(givenAtValue.getTime()) ||
+    givenAtValue > new Date()
+  ) {
+    return response.status(422).json({
+      message: 'Medication date and time must be valid and cannot be in the future',
+    });
+  }
+
+  try {
+    const [children] = await pool.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    const givenAt =
+      givenAtValue.toISOString().slice(0, 19).replace('T', ' ');
+    const [result] = await pool.execute(
+      'INSERT INTO child_medication_records (child_id, medicine_name, prescribed_dosage, given_at, prescriber, notes) VALUES (?, ?, ?, ?, ?, ?)',
+      [
+        childId,
+        medicineName,
+        prescribedDosage,
+        givenAt,
+        prescriber || null,
+        notes || null,
+      ],
+    );
+    return response.status(201).json({
+      message: 'Medication history saved',
+      medicationId: result.insertId,
+    });
+  } catch (error) {
+    console.error('Could not save medication record:', error);
+    return response.status(500).json({
+      message: 'Medication record could not be saved',
+    });
+  }
+});
+
 app.get('/children/:id/nutrition', authenticate, async (request, response) => {
   const childId = Number(request.params.id);
   if (!Number.isInteger(childId) || childId < 1) {

@@ -1,0 +1,14 @@
+CREATE TABLE IF NOT EXISTS child_medication_records (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    child_id BIGINT UNSIGNED NOT NULL,
+    medicine_name VARCHAR(150) NOT NULL,
+    prescribed_dosage VARCHAR(100) NOT NULL,
+    given_at DATETIME NOT NULL,
+    prescriber VARCHAR(150) NULL,
+    notes VARCHAR(500) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_child_medication_child
+        FOREIGN KEY (child_id) REFERENCES children(id)
+        ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

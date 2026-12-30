@@ -35,6 +35,8 @@ Endpoints:
 - `PUT /children/:id/nutrition`
 - `GET /children/:id/sleep`
 - `PUT /children/:id/sleep`
+- `GET /children/:id/medications`
+- `POST /children/:id/medications`
 - `GET /children/:id/temperatures`
 - `POST /children/:id/temperatures`
 
