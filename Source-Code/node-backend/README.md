@@ -27,5 +27,8 @@ Endpoints:
 - `POST /children`
 - `PUT /children/:id`
 - `DELETE /children/:id`
+- `GET /children/:id/dashboard`
+- `GET /children/:id/symptoms`
+- `POST /children/:id/symptoms`
 
 For production, replace the development reset-token logging with an email provider.

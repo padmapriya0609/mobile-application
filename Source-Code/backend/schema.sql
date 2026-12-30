@@ -23,3 +23,41 @@ CREATE TABLE IF NOT EXISTS children (
         FOREIGN KEY (parent_id) REFERENCES parents(id)
         ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS child_symptoms (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    child_id BIGINT UNSIGNED NOT NULL,
+    symptom VARCHAR(150) NOT NULL,
+    severity VARCHAR(20) NOT NULL,
+    notes VARCHAR(500) NULL,
+    recorded_at DATETIME NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_child_symptoms_child
+        FOREIGN KEY (child_id) REFERENCES children(id)
+        ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS child_temperature_readings (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    child_id BIGINT UNSIGNED NOT NULL,
+    temperature_celsius DECIMAL(4,1) NOT NULL,
+    recorded_at DATETIME NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_child_temperature_child
+        FOREIGN KEY (child_id) REFERENCES children(id)
+        ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS child_appointments (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    child_id BIGINT UNSIGNED NOT NULL,
+    title VARCHAR(150) NOT NULL,
+    provider VARCHAR(150) NULL,
+    appointment_at DATETIME NOT NULL,
+    location VARCHAR(255) NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'Scheduled',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_child_appointments_child
+        FOREIGN KEY (child_id) REFERENCES children(id)
+        ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

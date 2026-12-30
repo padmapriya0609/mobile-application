@@ -1,0 +1,340 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+
+class SymptomRecord {
+  const SymptomRecord({
+    required this.id,
+    required this.symptom,
+    required this.severity,
+    required this.notes,
+    required this.recordedAt,
+  });
+
+  final int id;
+  final String symptom;
+  final String severity;
+  final String? notes;
+  final String recordedAt;
+}
+
+class SymptomTrackerScreen extends StatefulWidget {
+  const SymptomTrackerScreen({
+    required this.childId,
+    required this.childName,
+    super.key,
+  });
+
+  final int childId;
+  final String childName;
+
+  static const apiBaseUrl = String.fromEnvironment(
+    'AUTH_API_URL',
+    defaultValue: 'http://10.0.2.2:3000',
+  );
+
+  @override
+  State<SymptomTrackerScreen> createState() => _SymptomTrackerScreenState();
+}
+
+class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
+  static const blue = Color(0xFF4A86F7);
+  static const navy = Color(0xFF183B66);
+
+  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final TextEditingController _notesController = TextEditingController();
+  final Set<String> _selectedSymptoms = {};
+  String _severity = 'Mild';
+  bool _isSaving = false;
+  bool _isLoading = true;
+  List<SymptomRecord> _records = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRecords();
+  }
+
+  @override
+  void dispose() {
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  Future<String?> _token() => _storage.read(key: 'auth_token');
+
+  Future<Map<String, dynamic>> _request(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    final token = await _token();
+    if (token == null || token.isEmpty) {
+      throw Exception('Your session has expired');
+    }
+
+    final request = http.Request(
+      method,
+      Uri.parse('${SymptomTrackerScreen.apiBaseUrl}$path'),
+    )
+      ..headers['Content-Type'] = 'application/json'
+      ..headers['Authorization'] = 'Bearer $token';
+    if (body != null) request.body = jsonEncode(body);
+
+    final result =
+        await http.Response.fromStream(await request.send());
+    final decoded = result.body.isEmpty
+        ? <String, dynamic>{}
+        : jsonDecode(result.body) as Map<String, dynamic>;
+    if (result.statusCode < 200 || result.statusCode >= 300) {
+      throw Exception(decoded['message']?.toString() ?? 'Request failed');
+    }
+    return decoded;
+  }
+
+  Future<void> _loadRecords() async {
+    setState(() => _isLoading = true);
+    try {
+      final result = await _request(
+        'GET',
+        '/children/${widget.childId}/symptoms',
+      );
+      final rows = (result['symptoms'] as List).cast<Map>();
+      if (!mounted) return;
+      setState(() {
+        _records = rows
+            .map(
+              (row) => SymptomRecord(
+                id: int.parse(row['id'].toString()),
+                symptom: row['symptom'].toString(),
+                severity: row['severity'].toString(),
+                notes: row['notes']?.toString(),
+                recordedAt: row['recordedAt'].toString(),
+              ),
+            )
+            .toList();
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceFirst('Exception: ', ''),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _saveSymptoms() async {
+    if (_selectedSymptoms.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Select at least one symptom')),
+      );
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    try {
+      await _request(
+        'POST',
+        '/children/${widget.childId}/symptoms',
+        body: {
+          'symptoms': _selectedSymptoms.toList(),
+          'severity': _severity,
+          'notes': _notesController.text.trim(),
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _selectedSymptoms.clear();
+        _notesController.clear();
+        _severity = 'Mild';
+      });
+      await _loadRecords();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Symptom record saved')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceFirst('Exception: ', ''),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const symptoms = ['Fever', 'Cough', 'Cold', 'Headache'];
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Symptom Tracker')),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Record symptoms for ${widget.childName}',
+              style: const TextStyle(
+                color: navy,
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Select symptoms',
+                      style: TextStyle(
+                        color: navy,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: symptoms.map((symptom) {
+                        final selected = _selectedSymptoms.contains(symptom);
+                        return FilterChip(
+                          label: Text(symptom),
+                          selected: selected,
+                          selectedColor: const Color(0xFFFFDDE0),
+                          checkmarkColor: const Color(0xFFC85D67),
+                          onSelected: (value) {
+                            setState(() {
+                              if (value) {
+                                _selectedSymptoms.add(symptom);
+                              } else {
+                                _selectedSymptoms.remove(symptom);
+                              }
+                            });
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 16),
+                    DropdownButtonFormField<String>(
+                      value: _severity,
+                      decoration: const InputDecoration(
+                        labelText: 'Severity',
+                        prefixIcon: Icon(Icons.speed_rounded),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'Mild', child: Text('Mild')),
+                        DropdownMenuItem(
+                          value: 'Moderate',
+                          child: Text('Moderate'),
+                        ),
+                        DropdownMenuItem(value: 'Severe', child: Text('Severe')),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) setState(() => _severity = value);
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _notesController,
+                      maxLines: 4,
+                      maxLength: 500,
+                      decoration: const InputDecoration(
+                        labelText: 'Notes',
+                        alignLabelWithHint: true,
+                        hintText: 'Describe symptoms or other details',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: FilledButton.icon(
+                        onPressed: _isSaving ? null : _saveSymptoms,
+                        icon: _isSaving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.save_outlined),
+                        label: const Text('Save symptom record'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            const Text(
+              'Recent records',
+              style: TextStyle(
+                color: navy,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (_isLoading)
+              const Center(child: CircularProgressIndicator())
+            else if (_records.isEmpty)
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'No symptom records yet',
+                    style: TextStyle(color: Color(0xFF73849A)),
+                  ),
+                ),
+              )
+            else
+              ..._records.map(
+                (record) => Card(
+                  child: ListTile(
+                    leading: const CircleAvatar(
+                      backgroundColor: Color(0xFFFFE5E7),
+                      child: Icon(
+                        Icons.sick_outlined,
+                        color: Color(0xFFC85D67),
+                      ),
+                    ),
+                    title: Text(
+                      record.symptom,
+                      style: const TextStyle(
+                        color: navy,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    subtitle: Text(
+                      '${record.severity}  |  ${record.recordedAt}'
+                      '${record.notes == null || record.notes!.isEmpty ? '' : '\n${record.notes}'}',
+                    ),
+                    isThreeLine:
+                        record.notes != null && record.notes!.isNotEmpty,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

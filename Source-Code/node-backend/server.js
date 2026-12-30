@@ -324,6 +324,153 @@ app.get('/children', authenticate, async (request, response) => {
   }
 });
 
+app.get('/children/:id/dashboard', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  try {
+    const [childRows] = await pool.execute(
+      'SELECT id, name, age, gender, DATE_FORMAT(date_of_birth, "%Y-%m-%d") AS dateOfBirth FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!childRows.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    const [symptoms] = await pool.execute(
+      'SELECT symptom, severity, notes, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_symptoms WHERE child_id = ? ORDER BY recorded_at DESC LIMIT 3',
+      [childId],
+    );
+    const [temperatures] = await pool.execute(
+      'SELECT temperature_celsius AS temperatureCelsius, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_temperature_readings WHERE child_id = ? ORDER BY recorded_at DESC LIMIT 1',
+      [childId],
+    );
+    const [appointments] = await pool.execute(
+      'SELECT title, provider, location, status, DATE_FORMAT(appointment_at, "%Y-%m-%d %H:%i") AS appointmentAt FROM child_appointments WHERE child_id = ? AND appointment_at >= UTC_TIMESTAMP() AND status != "Cancelled" ORDER BY appointment_at ASC LIMIT 1',
+      [childId],
+    );
+
+    return response.json({
+      child: childRows[0],
+      recentSymptoms: symptoms,
+      latestTemperature: temperatures[0] || null,
+      upcomingAppointment: appointments[0] || null,
+    });
+  } catch (error) {
+    console.error('Could not load child dashboard:', error);
+    return response.status(500).json({
+      message: 'Child health dashboard could not be loaded',
+    });
+  }
+});
+
+app.get('/children/:id/symptoms', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  try {
+    const [children] = await pool.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    const [rows] = await pool.execute(
+      'SELECT id, symptom, severity, notes, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_symptoms WHERE child_id = ? ORDER BY recorded_at DESC, id DESC',
+      [childId],
+    );
+    return response.json({ symptoms: rows });
+  } catch (error) {
+    console.error('Could not load symptom records:', error);
+    return response.status(500).json({
+      message: 'Symptom records could not be loaded',
+    });
+  }
+});
+
+app.post('/children/:id/symptoms', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  const allowedSymptoms = ['Fever', 'Cough', 'Cold', 'Headache'];
+  const allowedSeverities = ['Mild', 'Moderate', 'Severe'];
+  const symptoms = Array.isArray(request.body.symptoms)
+    ? [...new Set(request.body.symptoms.filter(
+        (symptom) => typeof symptom === 'string',
+      ))]
+    : [];
+  const severity =
+    typeof request.body.severity === 'string'
+      ? request.body.severity
+      : '';
+  const notes =
+    typeof request.body.notes === 'string'
+      ? request.body.notes.trim().slice(0, 500)
+      : '';
+
+  if (!symptoms.length || symptoms.some(
+    (symptom) => !allowedSymptoms.includes(symptom),
+  )) {
+    return response.status(422).json({
+      message: 'Select at least one valid symptom',
+    });
+  }
+  if (!allowedSeverities.includes(severity)) {
+    return response.status(422).json({
+      message: 'Severity must be Mild, Moderate, or Severe',
+    });
+  }
+
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    const [children] = await connection.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      connection.release();
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    await connection.beginTransaction();
+    const inserted = [];
+    for (const symptom of symptoms) {
+      const [result] = await connection.execute(
+        'INSERT INTO child_symptoms (child_id, symptom, severity, notes, recorded_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP())',
+        [childId, symptom, severity, notes || null],
+      );
+      inserted.push(result.insertId);
+    }
+    await connection.commit();
+    connection.release();
+
+    return response.status(201).json({
+      message: 'Symptom record saved',
+      symptomIds: inserted,
+    });
+  } catch (error) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (_) {}
+      connection.release();
+    }
+    console.error('Could not save symptom record:', error);
+    return response.status(500).json({
+      message: 'Symptom record could not be saved',
+    });
+  }
+});
+
 app.post('/children', authenticate, async (request, response) => {
   const validation = validateChild(request.body);
   if (validation.message) {

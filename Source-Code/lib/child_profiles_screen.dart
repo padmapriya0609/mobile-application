@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'symptom_tracker_screen.dart';
 
 class ChildRecord {
   const ChildRecord({
@@ -50,6 +51,8 @@ class _ChildProfilesScreenState extends State<ChildProfilesScreen> {
 
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
   List<ChildRecord> _children = [];
+  int? _selectedChildId;
+  Map<String, dynamic>? _dashboard;
   bool _isLoading = true;
   String? _error;
 
@@ -101,12 +104,34 @@ class _ChildProfilesScreenState extends State<ChildProfilesScreen> {
         _children = rows
             .map(ChildRecord.fromJson)
             .toList();
+        if (_selectedChildId == null ||
+            !_children.any((child) => child.id == _selectedChildId)) {
+          _selectedChildId =
+              _children.isEmpty ? null : _children.first.id;
+        }
       });
+      if (_selectedChildId != null) {
+        await _loadDashboard(_selectedChildId!);
+      } else {
+        if (mounted) setState(() => _dashboard = null);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _loadDashboard(int childId) async {
+    try {
+      final result =
+          await _request('GET', '/children/$childId/dashboard');
+      if (!mounted) return;
+      setState(() => _dashboard = result);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _dashboard = null);
     }
   }
 
@@ -325,25 +350,371 @@ class _ChildProfilesScreenState extends State<ChildProfilesScreen> {
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
+  void _openModule(String title, IconData icon) {
+    if (title == 'Symptom tracker') {
+      final selected = _children.firstWhere(
+        (child) => child.id == _selectedChildId,
+        orElse: () => _children.first,
+      );
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => SymptomTrackerScreen(
+            childId: selected.id,
+            childName: selected.name,
+          ),
+        ),
+      );
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ModulePlaceholderScreen(
+          title: title,
+          icon: icon,
+          childName: _children
+              .firstWhere(
+                (child) => child.id == _selectedChildId,
+                orElse: () => _children.first,
+              )
+              .name,
+        ),
+      ),
+    );
+  }
+
+  Widget _healthCard({
+    required String title,
+    required IconData icon,
+    required Color color,
+    required Widget child,
+  }) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: color, size: 22),
+                const SizedBox(width: 8),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: navy,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _dashboardBody() {
+    if (_children.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          const SizedBox(height: 80),
+          const Icon(Icons.family_restroom_rounded, size: 72, color: blue),
+          const SizedBox(height: 16),
+          Text(
+            'Welcome, ${widget.parentName}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: navy,
+              fontSize: 24,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Add a child profile to start tracking health.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Color(0xFF73849A)),
+          ),
+        ],
+      );
+    }
+
+    final selected =
+        _children.firstWhere((child) => child.id == _selectedChildId);
+    final symptoms =
+        (_dashboard?['recentSymptoms'] as List?)?.cast<Map>() ?? [];
+    final temperature =
+        _dashboard?['latestTemperature'] as Map<String, dynamic>?;
+    final appointment =
+        _dashboard?['upcomingAppointment'] as Map<String, dynamic>?;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: DropdownButtonFormField<int>(
+                value: _selectedChildId,
+                decoration: const InputDecoration(
+                  labelText: 'Selected child',
+                  prefixIcon: Icon(Icons.child_care_rounded),
+                ),
+                items: _children
+                    .map(
+                      (child) => DropdownMenuItem(
+                        value: child.id,
+                        child: Text(child.name),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (childId) {
+                  if (childId == null) return;
+                  setState(() {
+                    _selectedChildId = childId;
+                    _dashboard = null;
+                  });
+                  _loadDashboard(childId);
+                },
+              ),
+            ),
+            PopupMenuButton<String>(
+              tooltip: 'Child profile actions',
+              onSelected: (value) {
+                if (value == 'edit') {
+                  _showChildDialog(child: selected);
+                } else if (value == 'delete') {
+                  _deleteChild(selected);
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'edit', child: Text('Edit child')),
+                PopupMenuItem(value: 'delete', child: Text('Delete child')),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Card(
+          color: const Color(0xFF183B66),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 28,
+                  backgroundColor: Colors.white,
+                  child: Text(
+                    selected.name.substring(0, 1).toUpperCase(),
+                    style: const TextStyle(
+                      color: blue,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        selected.name,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${selected.gender}  |  ${selected.age} years',
+                        style: const TextStyle(color: Color(0xFFDDE7F2)),
+                      ),
+                      Text(
+                        'DOB ${selected.dateOfBirth}',
+                        style: const TextStyle(
+                          color: Color(0xFFDDE7F2),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        _healthCard(
+          title: 'Recent symptoms',
+          icon: Icons.sick_outlined,
+          color: const Color(0xFFE87979),
+          child: symptoms.isEmpty
+              ? const Text(
+                  'No symptoms recorded',
+                  style: TextStyle(color: Color(0xFF73849A)),
+                )
+              : Column(
+                  children: symptoms.take(3).map<Widget>((row) {
+                    final data = Map<String, dynamic>.from(row);
+                    return ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(data['symptom']?.toString() ?? ''),
+                      subtitle: Text(
+                        '${data['severity'] ?? 'Unknown'}  |  ${data['recordedAt'] ?? ''}',
+                      ),
+                    );
+                  }).toList(),
+                ),
+        ),
+        _healthCard(
+          title: 'Latest temperature',
+          icon: Icons.thermostat_rounded,
+          color: const Color(0xFFFFA86B),
+          child: temperature == null
+              ? const Text(
+                  'No temperature recorded',
+                  style: TextStyle(color: Color(0xFF73849A)),
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      '${temperature['temperatureCelsius']}°C',
+                      style: const TextStyle(
+                        color: navy,
+                        fontSize: 28,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 5),
+                      child: Text(
+                        temperature['recordedAt']?.toString() ?? '',
+                        style: const TextStyle(color: Color(0xFF73849A)),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        _healthCard(
+          title: 'Upcoming appointment',
+          icon: Icons.event_available_outlined,
+          color: const Color(0xFF51A7A1),
+          child: appointment == null
+              ? const Text(
+                  'No upcoming appointment',
+                  style: TextStyle(color: Color(0xFF73849A)),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      appointment['title']?.toString() ?? 'Appointment',
+                      style: const TextStyle(
+                        color: navy,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${appointment['appointmentAt'] ?? ''}'
+                      '${appointment['provider'] == null ? '' : '  |  ${appointment['provider']}'}',
+                      style: const TextStyle(color: Color(0xFF73849A)),
+                    ),
+                  ],
+                ),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Health modules',
+          style: TextStyle(
+            color: navy,
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final cardWidth = (constraints.maxWidth - 12) / 2;
+            final modules = [
+              ('Symptom tracker', Icons.sick_outlined, const Color(0xFFE87979)),
+              ('Temperature', Icons.thermostat_rounded, const Color(0xFFFFA86B)),
+              ('Appointments', Icons.event_outlined, const Color(0xFF51A7A1)),
+              ('Vaccinations', Icons.vaccines_outlined, const Color(0xFF4A86F7)),
+              ('Growth', Icons.show_chart_rounded, const Color(0xFF8B72CF)),
+              ('Medical records', Icons.description_outlined, const Color(0xFF6A879F)),
+            ];
+            return Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: modules.map((module) {
+                return SizedBox(
+                  width: cardWidth,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => _openModule(module.$1, module.$2),
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: module.$3.withOpacity(0.12),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(module.$2, color: module.$3),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              module.$1,
+                              style: const TextStyle(
+                                color: navy,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('My Children'),
+        title: const Text('Health Dashboard'),
         actions: [
+          IconButton(
+            tooltip: 'Add child',
+            onPressed: () => _showChildDialog(),
+            icon: const Icon(Icons.person_add_alt_1_rounded),
+          ),
           IconButton(
             tooltip: 'Logout',
             onPressed: _logout,
             icon: const Icon(Icons.logout_rounded),
           ),
         ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showChildDialog(),
-        backgroundColor: blue,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add),
-        label: const Text('Add child'),
       ),
       body: RefreshIndicator(
         onRefresh: _loadChildren,
@@ -363,86 +734,54 @@ class _ChildProfilesScreenState extends State<ChildProfilesScreen> {
                       ),
                     ],
                   )
-                : _children.isEmpty
-                    ? ListView(
-                        padding: const EdgeInsets.all(24),
-                        children: [
-                          const SizedBox(height: 80),
-                          const Icon(Icons.family_restroom_rounded,
-                              size: 72, color: blue),
-                          const SizedBox(height: 16),
-                          Text(
-                            'Welcome, ${widget.parentName}',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: navy,
-                              fontSize: 24,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Add your first child profile',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: Color(0xFF73849A)),
-                          ),
-                        ],
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                        itemCount: _children.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 12),
-                        itemBuilder: (context, index) {
-                          final child = _children[index];
-                          return Card(
-                            child: ListTile(
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 10,
-                              ),
-                              leading: CircleAvatar(
-                                backgroundColor: const Color(0xFFEAF3FF),
-                                child: Text(
-                                  child.name.substring(0, 1).toUpperCase(),
-                                  style: const TextStyle(
-                                    color: blue,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ),
-                              title: Text(
-                                child.name,
-                                style: const TextStyle(
-                                  color: navy,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Text(
-                                '${child.gender}  |  Age ${child.age}\nDOB ${child.dateOfBirth}',
-                              ),
-                              trailing: PopupMenuButton<String>(
-                                onSelected: (value) {
-                                  if (value == 'edit') {
-                                    _showChildDialog(child: child);
-                                  } else if (value == 'delete') {
-                                    _deleteChild(child);
-                                  }
-                                },
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(
-                                    value: 'edit',
-                                    child: Text('Edit'),
-                                  ),
-                                  PopupMenuItem(
-                                    value: 'delete',
-                                    child: Text('Delete'),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+                : _dashboardBody(),
+      ),
+    );
+  }
+}
+
+class ModulePlaceholderScreen extends StatelessWidget {
+  const ModulePlaceholderScreen({
+    required this.title,
+    required this.icon,
+    required this.childName,
+    super.key,
+  });
+
+  final String title;
+  final IconData icon;
+  final String childName;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 64, color: const Color(0xFF4A86F7)),
+              const SizedBox(height: 16),
+              Text(
+                '$title for $childName',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Color(0xFF183B66),
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'This module is ready to be connected to its records.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xFF73849A)),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
