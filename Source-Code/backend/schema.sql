@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS child_symptoms (
     severity VARCHAR(20) NOT NULL,
     notes VARCHAR(500) NULL,
     onset_at DATETIME NOT NULL,
+    duration_value SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+    duration_unit VARCHAR(10) NOT NULL DEFAULT 'Hours',
+    status VARCHAR(20) NOT NULL DEFAULT 'Active',
     recorded_at DATETIME NOT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_child_symptoms_child

@@ -340,7 +340,7 @@ app.get('/children/:id/dashboard', authenticate, async (request, response) => {
     }
 
     const [symptoms] = await pool.execute(
-      'SELECT symptom, description, observation_details AS observationDetails, severity, notes, DATE_FORMAT(onset_at, "%Y-%m-%d %H:%i") AS onsetAt, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_symptoms WHERE child_id = ? ORDER BY recorded_at DESC LIMIT 3',
+      'SELECT symptom, description, observation_details AS observationDetails, severity, notes, DATE_FORMAT(onset_at, "%Y-%m-%d %H:%i") AS onsetAt, duration_value AS durationValue, duration_unit AS durationUnit, status, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_symptoms WHERE child_id = ? ORDER BY recorded_at DESC LIMIT 3',
       [childId],
     );
     const [temperatures] = await pool.execute(
@@ -382,7 +382,7 @@ app.get('/children/:id/symptoms', authenticate, async (request, response) => {
     }
 
     const [rows] = await pool.execute(
-      'SELECT id, symptom, description, observation_details AS observationDetails, severity, notes, DATE_FORMAT(onset_at, "%Y-%m-%d %H:%i") AS onsetAt, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_symptoms WHERE child_id = ? ORDER BY recorded_at DESC, id DESC',
+      'SELECT id, symptom, description, observation_details AS observationDetails, severity, notes, DATE_FORMAT(onset_at, "%Y-%m-%d %H:%i") AS onsetAt, duration_value AS durationValue, duration_unit AS durationUnit, status, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_symptoms WHERE child_id = ? ORDER BY recorded_at DESC, id DESC',
       [childId],
     );
     return response.json({ symptoms: rows });
@@ -423,6 +423,15 @@ app.post('/children/:id/symptoms', authenticate, async (request, response) => {
     typeof request.body.notes === 'string'
       ? request.body.notes.trim().slice(0, 500)
       : '';
+  const durationValue = Number(request.body.durationValue);
+  const durationUnit =
+    typeof request.body.durationUnit === 'string'
+      ? request.body.durationUnit
+      : '';
+  const status =
+    typeof request.body.status === 'string'
+      ? request.body.status
+      : '';
   const onsetAtValue =
     typeof request.body.onsetAt === 'string'
       ? new Date(request.body.onsetAt)
@@ -450,6 +459,25 @@ app.post('/children/:id/symptoms', authenticate, async (request, response) => {
       message: 'Severity must be Mild, Moderate, or Severe',
     });
   }
+  if (
+    !Number.isInteger(durationValue) ||
+    durationValue < 1 ||
+    durationValue > 365
+  ) {
+    return response.status(422).json({
+      message: 'Duration must be between 1 and 365',
+    });
+  }
+  if (!['Hours', 'Days'].includes(durationUnit)) {
+    return response.status(422).json({
+      message: 'Duration unit must be Hours or Days',
+    });
+  }
+  if (!['Active', 'Improving', 'Resolved'].includes(status)) {
+    return response.status(422).json({
+      message: 'Status must be Active, Improving, or Resolved',
+    });
+  }
 
   let connection;
   try {
@@ -467,7 +495,7 @@ app.post('/children/:id/symptoms', authenticate, async (request, response) => {
     const inserted = [];
     for (const symptom of symptoms) {
       const [result] = await connection.execute(
-        'INSERT INTO child_symptoms (child_id, symptom, description, observation_details, severity, notes, onset_at, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())',
+        'INSERT INTO child_symptoms (child_id, symptom, description, observation_details, severity, notes, onset_at, duration_value, duration_unit, status, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())',
         [
           childId,
           symptom,
@@ -476,6 +504,9 @@ app.post('/children/:id/symptoms', authenticate, async (request, response) => {
           severity,
           notes || null,
           onsetAt,
+          durationValue,
+          durationUnit,
+          status,
         ],
       );
       inserted.push(result.insertId);
@@ -500,6 +531,83 @@ app.post('/children/:id/symptoms', authenticate, async (request, response) => {
     });
   }
 });
+
+app.put(
+  '/children/:childId/symptoms/:symptomId',
+  authenticate,
+  async (request, response) => {
+    const childId = Number(request.params.childId);
+    const symptomId = Number(request.params.symptomId);
+    if (
+      !Number.isInteger(childId) ||
+      childId < 1 ||
+      !Number.isInteger(symptomId) ||
+      symptomId < 1
+    ) {
+      return response.status(400).json({ message: 'Invalid symptom record ID' });
+    }
+
+    const durationValue = Number(request.body.durationValue);
+    const durationUnit =
+      typeof request.body.durationUnit === 'string'
+        ? request.body.durationUnit
+        : '';
+    const status =
+      typeof request.body.status === 'string'
+        ? request.body.status
+        : '';
+
+    if (
+      !Number.isInteger(durationValue) ||
+      durationValue < 1 ||
+      durationValue > 365
+    ) {
+      return response.status(422).json({
+        message: 'Duration must be between 1 and 365',
+      });
+    }
+    if (!['Hours', 'Days'].includes(durationUnit)) {
+      return response.status(422).json({
+        message: 'Duration unit must be Hours or Days',
+      });
+    }
+    if (!['Active', 'Improving', 'Resolved'].includes(status)) {
+      return response.status(422).json({
+        message: 'Status must be Active, Improving, or Resolved',
+      });
+    }
+
+    try {
+      const [result] = await pool.execute(
+        'UPDATE child_symptoms cs JOIN children c ON c.id = cs.child_id SET cs.duration_value = ?, cs.duration_unit = ?, cs.status = ? WHERE cs.id = ? AND cs.child_id = ? AND c.parent_id = ?',
+        [
+          durationValue,
+          durationUnit,
+          status,
+          symptomId,
+          childId,
+          request.parentId,
+        ],
+      );
+      if (result.affectedRows === 0) {
+        return response.status(404).json({
+          message: 'Symptom record not found',
+        });
+      }
+      return response.json({
+        message: 'Symptom duration updated',
+        durationValue,
+        durationUnit,
+        status,
+      });
+    } catch (error) {
+      console.error('Could not update symptom duration:', error);
+      return response.status(500).json({
+        message: 'Symptom duration could not be updated',
+      });
+    }
+  },
+);
 
 app.post('/children', authenticate, async (request, response) => {
   const validation = validateChild(request.body);

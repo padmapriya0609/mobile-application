@@ -13,6 +13,9 @@ class SymptomRecord {
     required this.severity,
     required this.notes,
     required this.onsetAt,
+    required this.durationValue,
+    required this.durationUnit,
+    required this.status,
     required this.recordedAt,
   });
 
@@ -23,6 +26,9 @@ class SymptomRecord {
   final String severity;
   final String? notes;
   final String onsetAt;
+  final int durationValue;
+  final String durationUnit;
+  final String status;
   final String recordedAt;
 }
 
@@ -186,8 +192,12 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
   final TextEditingController _descriptionController = TextEditingController();
   final TextEditingController _observationController = TextEditingController();
   final TextEditingController _notesController = TextEditingController();
+  final TextEditingController _durationController =
+      TextEditingController(text: '1');
   final Set<String> _selectedSymptoms = {};
   String _severity = 'Mild';
+  String _durationUnit = 'Hours';
+  String _status = 'Active';
   DateTime _symptomOnsetAt = DateTime.now();
   bool _isSaving = false;
   bool _isLoading = true;
@@ -204,6 +214,7 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
     _descriptionController.dispose();
     _observationController.dispose();
     _notesController.dispose();
+    _durationController.dispose();
     super.dispose();
   }
 
@@ -259,6 +270,11 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
                 notes: row['notes']?.toString(),
                 onsetAt: row['onsetAt']?.toString() ??
                     row['recordedAt'].toString(),
+                durationValue:
+                    int.tryParse(row['durationValue']?.toString() ?? '') ?? 0,
+                durationUnit:
+                    row['durationUnit']?.toString() ?? 'Hours',
+                status: row['status']?.toString() ?? 'Active',
                 recordedAt: row['recordedAt'].toString(),
               ),
             )
@@ -278,10 +294,133 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
     }
   }
 
+  Future<void> _updateDurationStatus(SymptomRecord record) async {
+    final durationController =
+        TextEditingController(text: record.durationValue.toString());
+    String durationUnit = record.durationUnit;
+    String status = record.status;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Update symptom duration'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: durationController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Duration',
+                      prefixIcon: Icon(Icons.timelapse_rounded),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: durationUnit,
+                    decoration: const InputDecoration(labelText: 'Unit'),
+                    items: const [
+                      DropdownMenuItem(value: 'Hours', child: Text('Hours')),
+                      DropdownMenuItem(value: 'Days', child: Text('Days')),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        setDialogState(() => durationUnit = value);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: status,
+                    decoration:
+                        const InputDecoration(labelText: 'Current status'),
+                    items: const [
+                      DropdownMenuItem(value: 'Active', child: Text('Active')),
+                      DropdownMenuItem(
+                        value: 'Improving',
+                        child: Text('Improving'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Resolved',
+                        child: Text('Resolved'),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) setDialogState(() => status = value);
+                    },
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('Update'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    final duration = int.tryParse(durationController.text.trim());
+    durationController.dispose();
+    if (saved != true) return;
+    if (duration == null || duration < 1 || duration > 365) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a duration from 1 to 365')),
+      );
+      return;
+    }
+
+    try {
+      await _request(
+        'PUT',
+        '/children/${widget.childId}/symptoms/${record.id}',
+        body: {
+          'durationValue': duration,
+          'durationUnit': durationUnit,
+          'status': status,
+        },
+      );
+      await _loadRecords();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Symptom duration updated')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceFirst('Exception: ', ''),
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _saveSymptoms() async {
     if (_selectedSymptoms.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Select at least one symptom')),
+      );
+      return;
+    }
+    final duration = int.tryParse(_durationController.text.trim());
+    if (duration == null || duration < 1 || duration > 365) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter a duration from 1 to 365'),
+        ),
       );
       return;
     }
@@ -296,6 +435,9 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
           'description': _descriptionController.text.trim(),
           'observationDetails': _observationController.text.trim(),
           'severity': _severity,
+          'durationValue': duration,
+          'durationUnit': _durationUnit,
+          'status': _status,
           'notes': _notesController.text.trim(),
           'onsetAt': _symptomOnsetAt.toIso8601String(),
         },
@@ -306,7 +448,10 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
         _descriptionController.clear();
         _observationController.clear();
         _notesController.clear();
+        _durationController.text = '1';
         _severity = 'Mild';
+        _durationUnit = 'Hours';
+        _status = 'Active';
         _symptomOnsetAt = DateTime.now();
       });
       await _loadRecords();
@@ -401,6 +546,64 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
                       ],
                       onChanged: (value) {
                         if (value != null) setState(() => _severity = value);
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _durationController,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Duration',
+                              prefixIcon: Icon(Icons.timelapse_rounded),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            value: _durationUnit,
+                            decoration:
+                                const InputDecoration(labelText: 'Unit'),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'Hours',
+                                child: Text('Hours'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'Days',
+                                child: Text('Days'),
+                              ),
+                            ],
+                            onChanged: (value) {
+                              if (value != null) {
+                                setState(() => _durationUnit = value);
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    DropdownButtonFormField<String>(
+                      value: _status,
+                      decoration: const InputDecoration(
+                        labelText: 'Current status',
+                        prefixIcon: Icon(Icons.monitor_heart_outlined),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'Active', child: Text('Active')),
+                        DropdownMenuItem(
+                          value: 'Improving',
+                          child: Text('Improving'),
+                        ),
+                        DropdownMenuItem(value: 'Resolved', child: Text('Resolved')),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) setState(() => _status = value);
                       },
                     ),
                     const SizedBox(height: 16),
@@ -521,11 +724,17 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
                     ),
                     subtitle: Text(
                       '${record.severity}  |  First appeared: ${record.onsetAt}'
+                      '\nDuration: ${record.durationValue} ${record.durationUnit}  |  Status: ${record.status}'
                       '${record.description == null || record.description!.isEmpty ? '' : '\nDescription: ${record.description}'}'
                       '${record.observationDetails == null || record.observationDetails!.isEmpty ? '' : '\nObservations: ${record.observationDetails}'}'
                       '${record.notes == null || record.notes!.isEmpty ? '' : '\n${record.notes}'}',
                     ),
                     isThreeLine: true,
+                    trailing: IconButton(
+                      tooltip: 'Update duration and status',
+                      onPressed: () => _updateDurationStatus(record),
+                      icon: const Icon(Icons.edit_calendar_outlined),
+                    ),
                   ),
                 ),
               ),
