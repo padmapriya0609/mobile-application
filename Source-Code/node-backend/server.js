@@ -447,6 +447,130 @@ app.post('/children/:id/temperatures', authenticate, async (request, response) =
   }
 });
 
+app.get('/children/:id/sleep', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  try {
+    const [children] = await pool.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    const [rows] = await pool.execute(
+      'SELECT id, DATE_FORMAT(record_date, "%Y-%m-%d") AS recordDate, sleep_hours AS sleepHours, DATE_FORMAT(wake_time, "%H:%i") AS wakeTime, interruptions, sleep_quality AS sleepQuality, notes FROM child_sleep_records WHERE child_id = ? ORDER BY record_date DESC, id DESC',
+      [childId],
+    );
+    return response.json({ records: rows });
+  } catch (error) {
+    console.error('Could not load sleep records:', error);
+    return response.status(500).json({
+      message: 'Sleep records could not be loaded',
+    });
+  }
+});
+
+app.put('/children/:id/sleep', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  const recordDate =
+    typeof request.body.recordDate === 'string'
+      ? request.body.recordDate
+      : '';
+  const sleepHours = Number(request.body.sleepHours);
+  const wakeTime =
+    typeof request.body.wakeTime === 'string'
+      ? request.body.wakeTime
+      : '';
+  const interruptions = Number(request.body.interruptions);
+  const allowedQuality = ['Poor', 'Fair', 'Good', 'Excellent'];
+  const sleepQuality =
+    typeof request.body.sleepQuality === 'string'
+      ? request.body.sleepQuality
+      : '';
+  const notes =
+    typeof request.body.notes === 'string'
+      ? request.body.notes.trim().slice(0, 500)
+      : '';
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(recordDate)) {
+    return response.status(422).json({
+      message: 'Record date must use YYYY-MM-DD format',
+    });
+  }
+  const date = new Date(`${recordDate}T00:00:00Z`);
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== recordDate ||
+    date > new Date()
+  ) {
+    return response.status(422).json({
+      message: 'Record date must be valid and cannot be in the future',
+    });
+  }
+  if (!Number.isFinite(sleepHours) || sleepHours <= 0 || sleepHours > 24) {
+    return response.status(422).json({
+      message: 'Sleeping hours must be greater than 0 and no more than 24',
+    });
+  }
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(wakeTime)) {
+    return response.status(422).json({
+      message: 'Wake-up time must use HH:mm format',
+    });
+  }
+  if (
+    !Number.isInteger(interruptions) ||
+    interruptions < 0 ||
+    interruptions > 50
+  ) {
+    return response.status(422).json({
+      message: 'Interruptions must be between 0 and 50',
+    });
+  }
+  if (!allowedQuality.includes(sleepQuality)) {
+    return response.status(422).json({
+      message: 'Sleep quality must be Poor, Fair, Good, or Excellent',
+    });
+  }
+
+  try {
+    const [children] = await pool.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    await pool.execute(
+      'INSERT INTO child_sleep_records (child_id, record_date, sleep_hours, wake_time, interruptions, sleep_quality, notes) VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE sleep_hours = VALUES(sleep_hours), wake_time = VALUES(wake_time), interruptions = VALUES(interruptions), sleep_quality = VALUES(sleep_quality), notes = VALUES(notes)',
+      [
+        childId,
+        recordDate,
+        sleepHours,
+        `${wakeTime}:00`,
+        interruptions,
+        sleepQuality,
+        notes || null,
+      ],
+    );
+    return response.json({ message: 'Sleep record saved' });
+  } catch (error) {
+    console.error('Could not save sleep record:', error);
+    return response.status(500).json({
+      message: 'Sleep record could not be saved',
+    });
+  }
+});
+
 app.get('/children/:id/nutrition', authenticate, async (request, response) => {
   const childId = Number(request.params.id);
   if (!Number.isInteger(childId) || childId < 1) {

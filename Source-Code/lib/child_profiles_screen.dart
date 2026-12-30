@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'symptom_tracker_screen.dart';
 import 'temperature_tracker_screen.dart';
 import 'daily_nutrition_screen.dart';
+import 'sleep_monitoring_screen.dart';
 
 class ChildRecord {
   const ChildRecord({
@@ -398,6 +399,21 @@ class _ChildProfilesScreenState extends State<ChildProfilesScreen> {
       );
       return;
     }
+    if (title == 'Sleep') {
+      final selected = _children.firstWhere(
+        (child) => child.id == _selectedChildId,
+        orElse: () => _children.first,
+      );
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => SleepMonitoringScreen(
+            childId: selected.id,
+            childName: selected.name,
+          ),
+        ),
+      );
+      return;
+    }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ModulePlaceholderScreen(
@@ -684,6 +700,7 @@ class _ChildProfilesScreenState extends State<ChildProfilesScreen> {
               ('Growth', Icons.show_chart_rounded, const Color(0xFF8B72CF)),
               ('Medical records', Icons.description_outlined, const Color(0xFF6A879F)),
               ('Food & Water', Icons.restaurant_outlined, const Color(0xFF5AAE7D)),
+              ('Sleep', Icons.nights_stay_outlined, const Color(0xFF5B67A9)),
             ];
             return Wrap(
               spacing: 12,
