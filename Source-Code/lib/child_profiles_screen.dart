@@ -13,6 +13,7 @@ import 'medical_history_screen.dart';
 import 'health_journal_screen.dart';
 import 'medical_document_screen.dart';
 import 'doctor_appointment_screen.dart';
+import 'child_health_report_screen.dart';
 
 class ChildRecord {
   const ChildRecord({
@@ -360,6 +361,21 @@ class _ChildProfilesScreenState extends State<ChildProfilesScreen> {
   }
 
   void _openModule(String title, IconData icon) {
+    if (title == 'Health Report') {
+      final selected = _children.firstWhere(
+        (child) => child.id == _selectedChildId,
+        orElse: () => _children.first,
+      );
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ChildHealthReportScreen(
+            childId: selected.id,
+            childName: selected.name,
+          ),
+        ),
+      );
+      return;
+    }
     if (title == 'Appointments') {
       final selected = _children.firstWhere(
         (child) => child.id == _selectedChildId,
@@ -801,6 +817,7 @@ class _ChildProfilesScreenState extends State<ChildProfilesScreen> {
               ('Allergies', Icons.health_and_safety_outlined, const Color(0xFFD85A67)),
               ('Health Journal', Icons.menu_book_outlined, const Color(0xFFE79A3B)),
               ('Documents', Icons.picture_as_pdf_outlined, const Color(0xFFD85A67)),
+              ('Health Report', Icons.assessment_outlined, const Color(0xFF183B66)),
             ];
             return Wrap(
               spacing: 12,

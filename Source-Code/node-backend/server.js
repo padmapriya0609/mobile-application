@@ -344,6 +344,63 @@ app.get('/children', authenticate, async (request, response) => {
   }
 });
 
+app.get(
+  '/children/:id/health-report',
+  authenticate,
+  async (request, response) => {
+    const childId = Number(request.params.id);
+    if (!Number.isInteger(childId) || childId < 1) {
+      return response.status(400).json({ message: 'Invalid child profile ID' });
+    }
+
+    try {
+      const [childRows] = await pool.execute(
+        'SELECT id, name, age, gender, DATE_FORMAT(date_of_birth, "%Y-%m-%d") AS dateOfBirth FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+        [childId, request.parentId],
+      );
+      if (!childRows.length) {
+        return response.status(404).json({ message: 'Child profile not found' });
+      }
+
+      const [symptoms] = await pool.execute(
+        'SELECT symptom, severity, description, observation_details AS observationDetails, notes, duration_value AS durationValue, duration_unit AS durationUnit, status, DATE_FORMAT(onset_at, "%Y-%m-%d %H:%i") AS onsetAt, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_symptoms WHERE child_id = ? ORDER BY recorded_at DESC',
+        [childId],
+      );
+      const [temperatures] = await pool.execute(
+        'SELECT temperature_celsius AS temperatureCelsius, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_temperature_readings WHERE child_id = ? ORDER BY recorded_at DESC',
+        [childId],
+      );
+      const [medications] = await pool.execute(
+        'SELECT medicine_name AS medicineName, prescribed_dosage AS prescribedDosage, prescriber, notes, DATE_FORMAT(given_at, "%Y-%m-%d %H:%i") AS givenAt FROM child_medication_records WHERE child_id = ? ORDER BY given_at DESC',
+        [childId],
+      );
+      const [medicalHistory] = await pool.execute(
+        'SELECT record_type AS type, title, description, provider, hospital, status, notes, DATE_FORMAT(occurred_on, "%Y-%m-%d") AS occurredOn, DATE_FORMAT(resolved_on, "%Y-%m-%d") AS resolvedOn FROM child_medical_history WHERE child_id = ? ORDER BY COALESCE(occurred_on, "1900-01-01") DESC',
+        [childId],
+      );
+      const [appointments] = await pool.execute(
+        'SELECT provider AS doctorName, location AS hospital, status, DATE_FORMAT(appointment_at, "%Y-%m-%d %H:%i") AS appointmentAt FROM child_appointments WHERE child_id = ? ORDER BY appointment_at DESC',
+        [childId],
+      );
+
+      return response.json({
+        child: childRows[0],
+        generatedAt: new Date().toISOString(),
+        symptoms,
+        temperatures,
+        medications,
+        medicalHistory,
+        appointments,
+      });
+    } catch (error) {
+      console.error('Could not generate health report:', error);
+      return response.status(500).json({
+        message: 'Child health report could not be generated',
+      });
+    }
+  },
+);
+
 app.get('/children/:id/dashboard', authenticate, async (request, response) => {
   const childId = Number(request.params.id);
   if (!Number.isInteger(childId) || childId < 1) {

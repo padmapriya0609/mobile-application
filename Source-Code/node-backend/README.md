@@ -51,6 +51,7 @@ Endpoints:
 - `PUT /children/:id/health-journal`
 - `GET /children/:id/temperatures`
 - `POST /children/:id/temperatures`
+- `GET /children/:id/health-report`
 - `GET /children/:id/appointments`
 - `POST /children/:id/appointments`
 - `PUT /children/:childId/appointments/:appointmentId`
