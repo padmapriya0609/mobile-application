@@ -447,6 +447,115 @@ app.post('/children/:id/temperatures', authenticate, async (request, response) =
   }
 });
 
+app.get('/children/:id/nutrition', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  try {
+    const [children] = await pool.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    const [rows] = await pool.execute(
+      'SELECT id, DATE_FORMAT(record_date, "%Y-%m-%d") AS recordDate, meals, appetite, water_ml AS waterMl, notes FROM child_daily_nutrition WHERE child_id = ? ORDER BY record_date DESC, id DESC',
+      [childId],
+    );
+    return response.json({ records: rows });
+  } catch (error) {
+    console.error('Could not load nutrition records:', error);
+    return response.status(500).json({
+      message: 'Daily food and water records could not be loaded',
+    });
+  }
+});
+
+app.put('/children/:id/nutrition', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  const recordDate =
+    typeof request.body.recordDate === 'string'
+      ? request.body.recordDate
+      : '';
+  const meals = Array.isArray(request.body.meals)
+    ? [...new Set(request.body.meals.filter(
+        (meal) => typeof meal === 'string',
+      ))]
+    : [];
+  const allowedAppetites = ['Low', 'Normal', 'Good', 'Excellent'];
+  const appetite =
+    typeof request.body.appetite === 'string'
+      ? request.body.appetite
+      : '';
+  const waterMl = Number(request.body.waterMl);
+  const notes =
+    typeof request.body.notes === 'string'
+      ? request.body.notes.trim().slice(0, 500)
+      : '';
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(recordDate)) {
+    return response.status(422).json({
+      message: 'Record date must use YYYY-MM-DD format',
+    });
+  }
+  const date = new Date(`${recordDate}T00:00:00Z`);
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== recordDate ||
+    date > new Date()
+  ) {
+    return response.status(422).json({
+      message: 'Record date must be valid and cannot be in the future',
+    });
+  }
+  if (!allowedAppetites.includes(appetite)) {
+    return response.status(422).json({
+      message: 'Appetite must be Low, Normal, Good, or Excellent',
+    });
+  }
+  if (!Number.isInteger(waterMl) || waterMl < 0 || waterMl > 10000) {
+    return response.status(422).json({
+      message: 'Water consumption must be between 0 and 10,000 ml',
+    });
+  }
+
+  try {
+    const [children] = await pool.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    await pool.execute(
+      'INSERT INTO child_daily_nutrition (child_id, record_date, meals, appetite, water_ml, notes) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE meals = VALUES(meals), appetite = VALUES(appetite), water_ml = VALUES(water_ml), notes = VALUES(notes)',
+      [
+        childId,
+        recordDate,
+        meals.join(', '),
+        appetite,
+        waterMl,
+        notes || null,
+      ],
+    );
+    return response.json({ message: 'Daily food and water record saved' });
+  } catch (error) {
+    console.error('Could not save nutrition record:', error);
+    return response.status(500).json({
+      message: 'Daily food and water record could not be saved',
+    });
+  }
+});
+
 app.get('/children/:id/symptoms', authenticate, async (request, response) => {
   const childId = Number(request.params.id);
   if (!Number.isInteger(childId) || childId < 1) {
