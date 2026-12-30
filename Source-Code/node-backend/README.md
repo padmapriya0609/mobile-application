@@ -43,6 +43,8 @@ Endpoints:
 - `GET /children/:id/medical-history`
 - `POST /children/:id/medical-history`
 - `PUT /children/:childId/medical-history/:historyId`
+- `GET /children/:id/health-journal`
+- `PUT /children/:id/health-journal`
 - `GET /children/:id/temperatures`
 - `POST /children/:id/temperatures`
 

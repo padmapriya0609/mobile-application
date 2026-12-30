@@ -10,6 +10,7 @@ import 'sleep_monitoring_screen.dart';
 import 'medicine_record_screen.dart';
 import 'allergy_management_screen.dart';
 import 'medical_history_screen.dart';
+import 'health_journal_screen.dart';
 
 class ChildRecord {
   const ChildRecord({
@@ -462,6 +463,21 @@ class _ChildProfilesScreenState extends State<ChildProfilesScreen> {
       );
       return;
     }
+    if (title == 'Health Journal') {
+      final selected = _children.firstWhere(
+        (child) => child.id == _selectedChildId,
+        orElse: () => _children.first,
+      );
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => HealthJournalScreen(
+            childId: selected.id,
+            childName: selected.name,
+          ),
+        ),
+      );
+      return;
+    }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ModulePlaceholderScreen(
@@ -751,6 +767,7 @@ class _ChildProfilesScreenState extends State<ChildProfilesScreen> {
               ('Sleep', Icons.nights_stay_outlined, const Color(0xFF5B67A9)),
               ('Medication', Icons.medication_outlined, const Color(0xFF4A86F7)),
               ('Allergies', Icons.health_and_safety_outlined, const Color(0xFFD85A67)),
+              ('Health Journal', Icons.menu_book_outlined, const Color(0xFFE79A3B)),
             ];
             return Wrap(
               spacing: 12,

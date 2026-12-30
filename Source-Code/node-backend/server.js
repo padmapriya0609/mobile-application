@@ -639,6 +639,131 @@ function validateMedicalHistoryBody(body) {
   };
 }
 
+app.get(
+  '/children/:id/health-journal',
+  authenticate,
+  async (request, response) => {
+    const childId = Number(request.params.id);
+    if (!Number.isInteger(childId) || childId < 1) {
+      return response
+        .status(400)
+        .json({ message: 'Invalid child profile ID' });
+    }
+
+    try {
+      const [children] = await pool.execute(
+        'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+        [childId, request.parentId],
+      );
+      if (!children.length) {
+        return response
+          .status(404)
+          .json({ message: 'Child profile not found' });
+      }
+
+      const [rows] = await pool.execute(
+        'SELECT id, DATE_FORMAT(journal_date, "%Y-%m-%d") AS journalDate, observations, symptoms, notes FROM child_health_journal WHERE child_id = ? ORDER BY journal_date DESC, id DESC',
+        [childId],
+      );
+      return response.json({ records: rows });
+    } catch (error) {
+      console.error('Could not load health journal:', error);
+      return response.status(500).json({
+        message: 'Health journal could not be loaded',
+      });
+    }
+  },
+);
+
+app.put(
+  '/children/:id/health-journal',
+  authenticate,
+  async (request, response) => {
+    const childId = Number(request.params.id);
+    if (!Number.isInteger(childId) || childId < 1) {
+      return response
+        .status(400)
+        .json({ message: 'Invalid child profile ID' });
+    }
+
+    const journalDate =
+      typeof request.body.journalDate === 'string'
+        ? request.body.journalDate
+        : '';
+    const observations =
+      typeof request.body.observations === 'string'
+        ? request.body.observations.trim().slice(0, 1000)
+        : '';
+    const symptoms = Array.isArray(request.body.symptoms)
+      ? [...new Set(
+          request.body.symptoms
+            .filter((symptom) => typeof symptom === 'string')
+            .map((symptom) => symptom.trim())
+            .filter(Boolean),
+        )]
+      : [];
+    const notes =
+      typeof request.body.notes === 'string'
+        ? request.body.notes.trim().slice(0, 1000)
+        : '';
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(journalDate)) {
+      return response.status(422).json({
+        message: 'Journal date must use YYYY-MM-DD format',
+      });
+    }
+    const date = new Date(`${journalDate}T00:00:00Z`);
+    if (
+      Number.isNaN(date.getTime()) ||
+      date.toISOString().slice(0, 10) !== journalDate ||
+      date > new Date()
+    ) {
+      return response.status(422).json({
+        message: 'Journal date must be valid and cannot be in the future',
+      });
+    }
+    if (!observations) {
+      return response.status(422).json({
+        message: 'Daily observations are required',
+      });
+    }
+    if (symptoms.some((symptom) => symptom.length > 100)) {
+      return response.status(422).json({
+        message: 'Each symptom entry is too long',
+      });
+    }
+
+    try {
+      const [children] = await pool.execute(
+        'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+        [childId, request.parentId],
+      );
+      if (!children.length) {
+        return response
+          .status(404)
+          .json({ message: 'Child profile not found' });
+      }
+
+      await pool.execute(
+        'INSERT INTO child_health_journal (child_id, journal_date, observations, symptoms, notes) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE observations = VALUES(observations), symptoms = VALUES(symptoms), notes = VALUES(notes)',
+        [
+          childId,
+          journalDate,
+          observations,
+          symptoms.join(', ') || null,
+          notes || null,
+        ],
+      );
+      return response.json({ message: 'Daily health journal saved' });
+    } catch (error) {
+      console.error('Could not save health journal:', error);
+      return response.status(500).json({
+        message: 'Health journal could not be saved',
+      });
+    }
+  },
+);
+
 app.get('/children/:id/medical-history', authenticate, async (request, response) => {
   const childId = Number(request.params.id);
   if (!Number.isInteger(childId) || childId < 1) {
