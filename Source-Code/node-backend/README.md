@@ -1,0 +1,27 @@
+# Node.js authentication backend
+
+The API reads the `parents` table created by the PHP registration backend.
+
+1. Import `../backend/schema.sql`.
+2. Import `auth-schema.sql`.
+3. Copy `.env.example` to `.env` and set MySQL and JWT values.
+4. Install and run:
+
+   ```bash
+   npm install
+   npm start
+   ```
+
+5. Run Flutter:
+
+   ```bash
+   flutter run --dart-define=AUTH_API_URL=http://10.0.2.2:3000
+   ```
+
+Endpoints:
+- `POST /auth/login`
+- `POST /auth/logout`
+- `POST /auth/forgot-password`
+- `POST /auth/reset-password`
+
+For production, replace the development reset-token logging with an email provider.
