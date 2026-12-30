@@ -8,6 +8,9 @@ const rateLimit = require('express-rate-limit');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const mysql = require('mysql2/promise');
+const multer = require('multer');
+const fs = require('fs');
+const path = require('path');
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -38,6 +41,23 @@ const pool = mysql.createPool({
   waitForConnections: true,
   connectionLimit: 10,
   charset: 'utf8mb4',
+});
+
+const documentUploadDirectory = path.join(__dirname, 'secure-uploads');
+fs.mkdirSync(documentUploadDirectory, { recursive: true });
+
+const documentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+  fileFilter: (_request, file, callback) => {
+    if (
+      file.mimetype === 'application/pdf' ||
+      path.extname(file.originalname).toLowerCase() === '.pdf'
+    ) {
+      return callback(null, true);
+    }
+    return callback(new Error('Only PDF documents are allowed'));
+  },
 });
 
 function validateConfig() {
@@ -1588,6 +1608,244 @@ app.delete('/children/:id', authenticate, async (request, response) => {
     });
   }
 });
+
+app.get(
+  '/children/:id/documents',
+  authenticate,
+  async (request, response) => {
+    const childId = Number(request.params.id);
+    if (!Number.isInteger(childId) || childId < 1) {
+      return response.status(400).json({ message: 'Invalid child profile ID' });
+    }
+
+    try {
+      const [children] = await pool.execute(
+        'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+        [childId, request.parentId],
+      );
+      if (!children.length) {
+        return response.status(404).json({ message: 'Child profile not found' });
+      }
+      const [rows] = await pool.execute(
+        'SELECT id, document_name AS documentName, document_type AS documentType, original_filename AS originalFilename, mime_type AS mimeType, file_size AS fileSize, DATE_FORMAT(document_date, "%Y-%m-%d") AS documentDate, provider, notes, created_at AS createdAt FROM child_medical_documents WHERE child_id = ? ORDER BY created_at DESC',
+        [childId],
+      );
+      return response.json({ documents: rows });
+    } catch (error) {
+      console.error('Could not load medical documents:', error);
+      return response.status(500).json({
+        message: 'Medical documents could not be loaded',
+      });
+    }
+  },
+);
+
+app.post(
+  '/children/:id/documents',
+  authenticate,
+  documentUpload.single('document'),
+  async (request, response) => {
+    const childId = Number(request.params.id);
+    if (!Number.isInteger(childId) || childId < 1) {
+      return response.status(400).json({ message: 'Invalid child profile ID' });
+    }
+    if (!request.file) {
+      return response.status(400).json({ message: 'A PDF document is required' });
+    }
+
+    const documentName =
+      typeof request.body.documentName === 'string'
+        ? request.body.documentName.trim().slice(0, 255)
+        : '';
+    const documentType =
+      typeof request.body.documentType === 'string'
+        ? request.body.documentType
+        : '';
+    const documentDate =
+      typeof request.body.documentDate === 'string'
+        ? request.body.documentDate
+        : null;
+    const provider =
+      typeof request.body.provider === 'string'
+        ? request.body.provider.trim().slice(0, 150)
+        : '';
+    const notes =
+      typeof request.body.notes === 'string'
+        ? request.body.notes.trim().slice(0, 500)
+        : '';
+
+    if (documentName.length < 2) {
+      return response.status(422).json({
+        message: 'Document name is required',
+      });
+    }
+    if (!['Prescription', 'Laboratory report', 'Other medical record'].includes(documentType)) {
+      return response.status(422).json({
+        message: 'Document type is invalid',
+      });
+    }
+    if (documentDate) {
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(documentDate) ||
+        documentDate > new Date().toISOString().slice(0, 10)
+      ) {
+        return response.status(422).json({
+          message: 'Document date must be valid and cannot be in the future',
+        });
+      }
+    }
+    if (
+      !request.file.buffer.subarray(0, 5).equals(Buffer.from('%PDF-'))
+    ) {
+      return response.status(422).json({
+        message: 'The uploaded file is not a valid PDF',
+      });
+    }
+
+    try {
+      const [children] = await pool.execute(
+        'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+        [childId, request.parentId],
+      );
+      if (!children.length) {
+        return response.status(404).json({ message: 'Child profile not found' });
+      }
+
+      const storedFilename =
+        `${childId}-${Date.now()}-${crypto.randomBytes(12).toString('hex')}.pdf`;
+      const storedPath = path.join(documentUploadDirectory, storedFilename);
+      await fs.promises.writeFile(storedPath, request.file.buffer, {
+        mode: 0o600,
+      });
+
+      try {
+        const [result] = await pool.execute(
+          'INSERT INTO child_medical_documents (child_id, document_name, document_type, original_filename, stored_filename, mime_type, file_size, document_date, provider, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [
+            childId,
+            documentName,
+            documentType,
+            path.basename(request.file.originalname).slice(0, 255),
+            storedFilename,
+            'application/pdf',
+            request.file.size,
+            documentDate,
+            provider || null,
+            notes || null,
+          ],
+        );
+        return response.status(201).json({
+          message: 'Document uploaded securely',
+          documentId: result.insertId,
+        });
+      } catch (error) {
+        await fs.promises.unlink(storedPath).catch(() => {});
+        throw error;
+      }
+    } catch (error) {
+      console.error('Could not upload medical document:', error);
+      return response.status(500).json({
+        message: 'Medical document could not be uploaded',
+      });
+    }
+  },
+);
+
+app.get(
+  '/children/:childId/documents/:documentId',
+  authenticate,
+  async (request, response) => {
+    const childId = Number(request.params.childId);
+    const documentId = Number(request.params.documentId);
+    if (
+      !Number.isInteger(childId) ||
+      childId < 1 ||
+      !Number.isInteger(documentId) ||
+      documentId < 1
+    ) {
+      return response.status(400).json({ message: 'Invalid document ID' });
+    }
+
+    try {
+      const [rows] = await pool.execute(
+        'SELECT d.stored_filename AS storedFilename, d.original_filename AS originalFilename, d.mime_type AS mimeType, d.file_size AS fileSize FROM child_medical_documents d JOIN children c ON c.id = d.child_id WHERE d.id = ? AND d.child_id = ? AND c.parent_id = ? LIMIT 1',
+        [documentId, childId, request.parentId],
+      );
+      if (!rows.length) {
+        return response.status(404).json({ message: 'Document not found' });
+      }
+      const document = rows[0];
+      const securePath = path.resolve(
+        documentUploadDirectory,
+        document.storedFilename,
+      );
+      if (
+        path.dirname(securePath) !== path.resolve(documentUploadDirectory)
+      ) {
+        return response.status(404).json({ message: 'Document not found' });
+      }
+
+      response.setHeader('Content-Type', document.mimeType);
+      response.setHeader(
+        'Content-Disposition',
+        `inline; filename="${document.originalFilename.replace(/["\r\n]/g, '_')}"`
+      );
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+      response.setHeader('Cache-Control', 'private, no-store');
+      return response.sendFile(securePath);
+    } catch (error) {
+      console.error('Could not serve medical document:', error);
+      return response.status(500).json({
+        message: 'Medical document could not be opened',
+      });
+    }
+  },
+);
+
+app.delete(
+  '/children/:childId/documents/:documentId',
+  authenticate,
+  async (request, response) => {
+    const childId = Number(request.params.childId);
+    const documentId = Number(request.params.documentId);
+    if (
+      !Number.isInteger(childId) ||
+      childId < 1 ||
+      !Number.isInteger(documentId) ||
+      documentId < 1
+    ) {
+      return response.status(400).json({ message: 'Invalid document ID' });
+    }
+
+    try {
+      const [rows] = await pool.execute(
+        'SELECT d.stored_filename AS storedFilename FROM child_medical_documents d JOIN children c ON c.id = d.child_id WHERE d.id = ? AND d.child_id = ? AND c.parent_id = ? LIMIT 1',
+        [documentId, childId, request.parentId],
+      );
+      if (!rows.length) {
+        return response.status(404).json({ message: 'Document not found' });
+      }
+
+      await pool.execute(
+        'DELETE FROM child_medical_documents WHERE id = ? AND child_id = ?',
+        [documentId, childId],
+      );
+      const securePath = path.resolve(
+        documentUploadDirectory,
+        rows[0].storedFilename,
+      );
+      if (path.dirname(securePath) === path.resolve(documentUploadDirectory)) {
+        await fs.promises.unlink(securePath).catch(() => {});
+      }
+      return response.json({ message: 'Document deleted successfully' });
+    } catch (error) {
+      console.error('Could not delete medical document:', error);
+      return response.status(500).json({
+        message: 'Medical document could not be deleted',
+      });
+    }
+  },
+);
 
 validateConfig();
 
