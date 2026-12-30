@@ -1,18 +1,7 @@
-# PHP registration backend
+# MySQL database schema
 
-1. Import `schema.sql` into your MySQL database.
-2. Copy `config.example.php` to `config.php`.
-3. Replace the example database credentials in `config.php`.
-4. Start PHP locally:
+Import `schema.sql` into MySQL before starting the Node backend.
 
-   ```bash
-   php -S 0.0.0.0:8000
-   ```
-
-5. Run Flutter with the API URL:
-
-   ```bash
-   flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000/backend/register.php
-   ```
-
-For a physical phone, use this computer's LAN IP instead of `10.0.2.2`.
+The schema includes parent accounts, child profiles, health records, appointments,
+nutrition, sleep, medication, allergies, medical history, journal entries,
+secure document metadata, and authentication sessions.

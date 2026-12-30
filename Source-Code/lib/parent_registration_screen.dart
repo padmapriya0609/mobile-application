@@ -16,8 +16,8 @@ class _ParentRegistrationScreenState
   static const blue = Color(0xFF4A86F7);
   static const navy = Color(0xFF183B66);
   static const apiUrl = String.fromEnvironment(
-    'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:8000/backend/register.php',
+    'AUTH_API_URL',
+    defaultValue: 'http://10.0.2.2:3000',
   );
 
   final _formKey = GlobalKey<FormState>();
@@ -94,7 +94,7 @@ class _ParentRegistrationScreenState
     setState(() => _isSubmitting = true);
     try {
       final response = await http.post(
-        Uri.parse(apiUrl),
+        Uri.parse('$apiUrl/auth/register'),
         headers: const {'Content-Type': 'application/json'},
         body: jsonEncode({
           'name': _nameController.text.trim(),

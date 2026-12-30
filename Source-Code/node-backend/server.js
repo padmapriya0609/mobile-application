@@ -125,7 +125,7 @@ function validateChild(body) {
   if (!['Male', 'Female', 'Other'].includes(gender)) {
     return { message: 'Gender must be Male, Female, or Other' };
   }
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(dateOfBirth)) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) {
     return { message: 'Date of birth must use YYYY-MM-DD format' };
   }
 
@@ -158,6 +158,79 @@ function validateChild(body) {
 
 app.get('/health', (_request, response) => {
   response.json({ status: 'ok' });
+});
+
+app.post('/auth/register', authLimiter, async (request, response) => {
+  const name =
+    typeof request.body.name === 'string'
+      ? request.body.name.trim()
+      : '';
+  const email = normalizeEmail(request.body.email);
+  const phone =
+    typeof request.body.phone === 'string'
+      ? request.body.phone.trim()
+      : '';
+  const password =
+    typeof request.body.password === 'string'
+      ? request.body.password
+      : '';
+  const phoneDigits = phone.replace(/\D/g, '');
+
+  if (name.length < 2 || name.length > 100) {
+    return response.status(422).json({
+      message: 'Please enter a valid name',
+    });
+  }
+  if (
+    !email ||
+    !/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email)
+  ) {
+    return response.status(422).json({
+      message: 'Please enter a valid email',
+    });
+  }
+  if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+    return response.status(422).json({
+      message: 'Please enter a valid phone number',
+    });
+  }
+  if (
+    password.length < 8 ||
+    !/[A-Za-z]/.test(password) ||
+    !/[0-9]/.test(password)
+  ) {
+    return response.status(422).json({
+      message:
+        'Password must have at least 8 characters, one letter and one number',
+    });
+  }
+
+  try {
+    const [existing] = await pool.execute(
+      'SELECT id FROM parents WHERE email = ? LIMIT 1',
+      [email],
+    );
+    if (existing.length) {
+      return response.status(409).json({
+        message: 'An account already exists for this email',
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const [result] = await pool.execute(
+      'INSERT INTO parents (name, email, phone, password_hash) VALUES (?, ?, ?, ?)',
+      [name, email, phone, passwordHash],
+    );
+    return response.status(201).json({
+      message: 'Registration completed successfully',
+      parentId: result.insertId,
+    });
+  } catch (error) {
+    console.error('Parent registration failed:', error);
+    return response.status(500).json({
+      message: 'Registration could not be completed',
+    });
+  }
 });
 
 app.post('/auth/login', authLimiter, async (request, response) => {
@@ -2114,6 +2187,28 @@ app.delete(
     }
   },
 );
+
+app.use((error, _request, response, _next) => {
+  if (error instanceof multer.MulterError) {
+    if (error.code === 'LIMIT_FILE_SIZE') {
+      return response.status(413).json({
+        message: 'PDF must be smaller than 10 MB',
+      });
+    }
+    return response.status(400).json({
+      message: 'Could not process the uploaded document',
+    });
+  }
+  if (error instanceof Error && error.message === 'Only PDF documents are allowed') {
+    return response.status(422).json({
+      message: 'Only PDF documents are allowed',
+    });
+  }
+  console.error('Unhandled API error:', error);
+  return response.status(500).json({
+    message: 'The request could not be completed',
+  });
+});
 
 validateConfig();
 

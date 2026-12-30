@@ -1,9 +1,9 @@
-# Node.js authentication backend
+# Node.js MySQL backend
 
-The API reads the `parents` table created by the PHP registration backend.
+This is the complete backend for the Little Lights application.
 
-1. Import `../backend/schema.sql`.
-2. Import `auth-schema.sql`.
+1. Create a MySQL database named `little_lights`.
+2. Import `../backend/schema.sql`.
 3. Copy `.env.example` to `.env` and set MySQL and JWT values.
 4. Install and run:
 
@@ -19,6 +19,7 @@ The API reads the `parents` table created by the PHP registration backend.
    ```
 
 Endpoints:
+- `POST /auth/register`
 - `POST /auth/login`
 - `POST /auth/logout`
 - `POST /auth/forgot-password`
