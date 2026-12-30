@@ -235,7 +235,10 @@ class _TemperatureTrackerScreenState extends State<TemperatureTrackerScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Temperature Tracker')),
-      body: SingleChildScrollView(
+      body: RefreshIndicator(
+        onRefresh: _loadRecords,
+        child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -329,13 +332,27 @@ class _TemperatureTrackerScreenState extends State<TemperatureTrackerScreen> {
               ),
             ),
             const SizedBox(height: 20),
-            const Text(
-              'Temperature history',
-              style: TextStyle(
-                color: navy,
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-              ),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Previous temperature records',
+                    style: TextStyle(
+                      color: navy,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                if (_records.isNotEmpty)
+                  Text(
+                    '${_records.length} saved',
+                    style: const TextStyle(
+                      color: Color(0xFF73849A),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 10),
             if (_isLoading)
@@ -376,6 +393,7 @@ class _TemperatureTrackerScreenState extends State<TemperatureTrackerScreen> {
               ),
           ],
         ),
+      ),
       ),
     );
   }
