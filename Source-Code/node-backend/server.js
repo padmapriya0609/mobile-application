@@ -571,6 +571,169 @@ app.put('/children/:id/sleep', authenticate, async (request, response) => {
   }
 });
 
+app.get('/children/:id/allergies', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  try {
+    const [children] = await pool.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    const [rows] = await pool.execute(
+      'SELECT id, allergy_category AS category, allergen, reaction, severity, diagnosed_by AS diagnosedBy, notes, is_active AS isActive FROM child_allergies WHERE child_id = ? ORDER BY is_active DESC, updated_at DESC',
+      [childId],
+    );
+    return response.json({ records: rows });
+  } catch (error) {
+    console.error('Could not load allergy records:', error);
+    return response.status(500).json({
+      message: 'Allergy information could not be loaded',
+    });
+  }
+});
+
+function validateAllergyBody(body) {
+  const category =
+    typeof body.category === 'string' ? body.category : '';
+  const allergen =
+    typeof body.allergen === 'string' ? body.allergen.trim().slice(0, 150) : '';
+  const reaction =
+    typeof body.reaction === 'string' ? body.reaction.trim().slice(0, 500) : '';
+  const severity =
+    typeof body.severity === 'string' ? body.severity : '';
+  const diagnosedBy =
+    typeof body.diagnosedBy === 'string'
+      ? body.diagnosedBy.trim().slice(0, 150)
+      : '';
+  const notes =
+    typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) : '';
+  const isActive =
+    typeof body.isActive === 'boolean' ? body.isActive : true;
+
+  if (!['Food', 'Medicine', 'Other'].includes(category)) {
+    return { message: 'Allergy type must be Food, Medicine, or Other' };
+  }
+  if (allergen.length < 2) {
+    return { message: 'Allergen name is required' };
+  }
+  if (!['Mild', 'Moderate', 'Severe'].includes(severity)) {
+    return { message: 'Severity must be Mild, Moderate, or Severe' };
+  }
+
+  return {
+    value: {
+      category,
+      allergen,
+      reaction,
+      severity,
+      diagnosedBy,
+      notes,
+      isActive,
+    },
+  };
+}
+
+app.post('/children/:id/allergies', authenticate, async (request, response) => {
+  const childId = Number(request.params.id);
+  if (!Number.isInteger(childId) || childId < 1) {
+    return response.status(400).json({ message: 'Invalid child profile ID' });
+  }
+
+  const validation = validateAllergyBody(request.body);
+  if (validation.message) {
+    return response.status(422).json({ message: validation.message });
+  }
+
+  const value = validation.value;
+  try {
+    const [children] = await pool.execute(
+      'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+      [childId, request.parentId],
+    );
+    if (!children.length) {
+      return response.status(404).json({ message: 'Child profile not found' });
+    }
+
+    const [result] = await pool.execute(
+      'INSERT INTO child_allergies (child_id, allergy_category, allergen, reaction, severity, diagnosed_by, notes, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        childId,
+        value.category,
+        value.allergen,
+        value.reaction || null,
+        value.severity,
+        value.diagnosedBy || null,
+        value.notes || null,
+        value.isActive,
+      ],
+    );
+    return response.status(201).json({
+      message: 'Allergy added',
+      allergyId: result.insertId,
+    });
+  } catch (error) {
+    console.error('Could not save allergy:', error);
+    return response.status(500).json({
+      message: 'Allergy information could not be saved',
+    });
+  }
+});
+
+app.put('/children/:childId/allergies/:allergyId', authenticate, async (request, response) => {
+  const childId = Number(request.params.childId);
+  const allergyId = Number(request.params.allergyId);
+  if (
+    !Number.isInteger(childId) ||
+    childId < 1 ||
+    !Number.isInteger(allergyId) ||
+    allergyId < 1
+  ) {
+    return response.status(400).json({ message: 'Invalid allergy record ID' });
+  }
+
+  const validation = validateAllergyBody(request.body);
+  if (validation.message) {
+    return response.status(422).json({ message: validation.message });
+  }
+
+  const value = validation.value;
+  try {
+    const [result] = await pool.execute(
+      'UPDATE child_allergies ca JOIN children c ON c.id = ca.child_id SET ca.allergy_category = ?, ca.allergen = ?, ca.reaction = ?, ca.severity = ?, ca.diagnosed_by = ?, ca.notes = ?, ca.is_active = ? WHERE ca.id = ? AND ca.child_id = ? AND c.parent_id = ?',
+      [
+        value.category,
+        value.allergen,
+        value.reaction || null,
+        value.severity,
+        value.diagnosedBy || null,
+        value.notes || null,
+        value.isActive,
+        allergyId,
+        childId,
+        request.parentId,
+      ],
+    );
+    if (result.affectedRows === 0) {
+      return response.status(404).json({
+        message: 'Allergy record not found',
+      });
+    }
+    return response.json({ message: 'Allergy details updated' });
+  } catch (error) {
+    console.error('Could not update allergy:', error);
+    return response.status(500).json({
+      message: 'Allergy information could not be updated',
+    });
+  }
+});
+
 app.get('/children/:id/medications', authenticate, async (request, response) => {
   const childId = Number(request.params.id);
   if (!Number.isInteger(childId) || childId < 1) {
