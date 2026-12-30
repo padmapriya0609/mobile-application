@@ -340,7 +340,7 @@ app.get('/children/:id/dashboard', authenticate, async (request, response) => {
     }
 
     const [symptoms] = await pool.execute(
-      'SELECT symptom, description, observation_details AS observationDetails, severity, notes, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_symptoms WHERE child_id = ? ORDER BY recorded_at DESC LIMIT 3',
+      'SELECT symptom, description, observation_details AS observationDetails, severity, notes, DATE_FORMAT(onset_at, "%Y-%m-%d %H:%i") AS onsetAt, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_symptoms WHERE child_id = ? ORDER BY recorded_at DESC LIMIT 3',
       [childId],
     );
     const [temperatures] = await pool.execute(
@@ -382,7 +382,7 @@ app.get('/children/:id/symptoms', authenticate, async (request, response) => {
     }
 
     const [rows] = await pool.execute(
-      'SELECT id, symptom, description, observation_details AS observationDetails, severity, notes, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_symptoms WHERE child_id = ? ORDER BY recorded_at DESC, id DESC',
+      'SELECT id, symptom, description, observation_details AS observationDetails, severity, notes, DATE_FORMAT(onset_at, "%Y-%m-%d %H:%i") AS onsetAt, DATE_FORMAT(recorded_at, "%Y-%m-%d %H:%i") AS recordedAt FROM child_symptoms WHERE child_id = ? ORDER BY recorded_at DESC, id DESC',
       [childId],
     );
     return response.json({ symptoms: rows });
@@ -423,20 +423,20 @@ app.post('/children/:id/symptoms', authenticate, async (request, response) => {
     typeof request.body.notes === 'string'
       ? request.body.notes.trim().slice(0, 500)
       : '';
-  const recordedAtValue =
-    typeof request.body.recordedAt === 'string'
-      ? new Date(request.body.recordedAt)
+  const onsetAtValue =
+    typeof request.body.onsetAt === 'string'
+      ? new Date(request.body.onsetAt)
       : new Date();
   if (
-    Number.isNaN(recordedAtValue.getTime()) ||
-    recordedAtValue > new Date()
+    Number.isNaN(onsetAtValue.getTime()) ||
+    onsetAtValue > new Date()
   ) {
     return response.status(422).json({
-      message: 'Observation date and time must be valid and cannot be in the future',
+      message: 'Symptom start date and time must be valid and cannot be in the future',
     });
   }
-  const recordedAt =
-    recordedAtValue.toISOString().slice(0, 19).replace('T', ' ');
+  const onsetAt =
+    onsetAtValue.toISOString().slice(0, 19).replace('T', ' ');
 
   if (!symptoms.length || symptoms.some(
     (symptom) => !allowedSymptoms.includes(symptom),
@@ -467,7 +467,7 @@ app.post('/children/:id/symptoms', authenticate, async (request, response) => {
     const inserted = [];
     for (const symptom of symptoms) {
       const [result] = await connection.execute(
-        'INSERT INTO child_symptoms (child_id, symptom, description, observation_details, severity, notes, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO child_symptoms (child_id, symptom, description, observation_details, severity, notes, onset_at, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())',
         [
           childId,
           symptom,
@@ -475,7 +475,7 @@ app.post('/children/:id/symptoms', authenticate, async (request, response) => {
           observationDetails || null,
           severity,
           notes || null,
-          recordedAt,
+          onsetAt,
         ],
       );
       inserted.push(result.insertId);

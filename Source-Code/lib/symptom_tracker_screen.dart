@@ -12,6 +12,7 @@ class SymptomRecord {
     required this.observationDetails,
     required this.severity,
     required this.notes,
+    required this.onsetAt,
     required this.recordedAt,
   });
 
@@ -21,7 +22,141 @@ class SymptomRecord {
   final String? observationDetails;
   final String severity;
   final String? notes;
+  final String onsetAt;
   final String recordedAt;
+}
+
+class SymptomOnsetScreen extends StatefulWidget {
+  const SymptomOnsetScreen({
+    required this.initialValue,
+    super.key,
+  });
+
+  final DateTime initialValue;
+
+  @override
+  State<SymptomOnsetScreen> createState() => _SymptomOnsetScreenState();
+}
+
+class _SymptomOnsetScreenState extends State<SymptomOnsetScreen> {
+  late DateTime _selectedDateTime;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedDateTime = widget.initialValue;
+  }
+
+  Future<void> _selectDate() async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _selectedDateTime,
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now(),
+    );
+    if (date == null) return;
+    setState(() {
+      _selectedDateTime = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        _selectedDateTime.hour,
+        _selectedDateTime.minute,
+      );
+    });
+  }
+
+  Future<void> _selectTime() async {
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_selectedDateTime),
+    );
+    if (time == null) return;
+    setState(() {
+      _selectedDateTime = DateTime(
+        _selectedDateTime.year,
+        _selectedDateTime.month,
+        _selectedDateTime.day,
+        time.hour,
+        time.minute,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final isFuture = _selectedDateTime.isAfter(now);
+    final dateText =
+        '${_selectedDateTime.year}-${_selectedDateTime.month.toString().padLeft(2, '0')}-${_selectedDateTime.day.toString().padLeft(2, '0')}';
+    final timeText =
+        '${_selectedDateTime.hour.toString().padLeft(2, '0')}:${_selectedDateTime.minute.toString().padLeft(2, '0')}';
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('When Did Symptoms Start?')),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 430),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Icon(
+                      Icons.schedule_rounded,
+                      size: 48,
+                      color: Color(0xFF4A86F7),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Select when the symptoms first appeared',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Color(0xFF183B66),
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    OutlinedButton.icon(
+                      onPressed: _selectDate,
+                      icon: const Icon(Icons.calendar_month_outlined),
+                      label: Text(dateText),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: _selectTime,
+                      icon: const Icon(Icons.access_time_rounded),
+                      label: Text(timeText),
+                    ),
+                    if (isFuture)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 12),
+                        child: Text(
+                          'The selected date and time cannot be in the future.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.red),
+                        ),
+                      ),
+                    const SizedBox(height: 24),
+                    FilledButton(
+                      onPressed: isFuture
+                          ? null
+                          : () => Navigator.pop(context, _selectedDateTime),
+                      child: const Text('Use this date and time'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class SymptomTrackerScreen extends StatefulWidget {
@@ -53,7 +188,7 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
   final TextEditingController _notesController = TextEditingController();
   final Set<String> _selectedSymptoms = {};
   String _severity = 'Mild';
-  DateTime _recordedAt = DateTime.now();
+  DateTime _symptomOnsetAt = DateTime.now();
   bool _isSaving = false;
   bool _isLoading = true;
   List<SymptomRecord> _records = [];
@@ -122,6 +257,8 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
                 observationDetails: row['observationDetails']?.toString(),
                 severity: row['severity'].toString(),
                 notes: row['notes']?.toString(),
+                onsetAt: row['onsetAt']?.toString() ??
+                    row['recordedAt'].toString(),
                 recordedAt: row['recordedAt'].toString(),
               ),
             )
@@ -160,7 +297,7 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
           'observationDetails': _observationController.text.trim(),
           'severity': _severity,
           'notes': _notesController.text.trim(),
-          'recordedAt': _recordedAt.toIso8601String(),
+          'onsetAt': _symptomOnsetAt.toIso8601String(),
         },
       );
       if (!mounted) return;
@@ -170,7 +307,7 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
         _observationController.clear();
         _notesController.clear();
         _severity = 'Mild';
-        _recordedAt = DateTime.now();
+        _symptomOnsetAt = DateTime.now();
       });
       await _loadRecords();
       if (!mounted) return;
@@ -302,33 +439,21 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
                       onPressed: () async {
-                        final date = await showDatePicker(
-                          context: context,
-                          initialDate: _recordedAt,
-                          firstDate: DateTime(2020),
-                          lastDate: DateTime.now(),
+                        final selected = await Navigator.of(context).push<DateTime>(
+                          MaterialPageRoute<DateTime>(
+                            builder: (_) => SymptomOnsetScreen(
+                              initialValue: _symptomOnsetAt,
+                            ),
+                          ),
                         );
-                        if (date == null) return;
-                        if (!mounted) return;
-                        final time = await showTimePicker(
-                          context: context,
-                          initialTime: TimeOfDay.fromDateTime(_recordedAt),
-                        );
-                        if (time == null) return;
-                        setState(() {
-                          _recordedAt = DateTime(
-                            date.year,
-                            date.month,
-                            date.day,
-                            time.hour,
-                            time.minute,
-                          );
-                        });
+                        if (selected != null) {
+                          setState(() => _symptomOnsetAt = selected);
+                        }
                       },
                       icon: const Icon(Icons.calendar_month_outlined),
-                      label: Text(
-                        '${_recordedAt.year}-${_recordedAt.month.toString().padLeft(2, '0')}-${_recordedAt.day.toString().padLeft(2, '0')} '
-                        '${_recordedAt.hour.toString().padLeft(2, '0')}:${_recordedAt.minute.toString().padLeft(2, '0')}',
+                      label: Text('First appeared: '
+                        '${_symptomOnsetAt.year}-${_symptomOnsetAt.month.toString().padLeft(2, '0')}-${_symptomOnsetAt.day.toString().padLeft(2, '0')} '
+                        '${_symptomOnsetAt.hour.toString().padLeft(2, '0')}:${_symptomOnsetAt.minute.toString().padLeft(2, '0')}',
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -395,7 +520,7 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
                       ),
                     ),
                     subtitle: Text(
-                      '${record.severity}  |  ${record.recordedAt}'
+                      '${record.severity}  |  First appeared: ${record.onsetAt}'
                       '${record.description == null || record.description!.isEmpty ? '' : '\nDescription: ${record.description}'}'
                       '${record.observationDetails == null || record.observationDetails!.isEmpty ? '' : '\nObservations: ${record.observationDetails}'}'
                       '${record.notes == null || record.notes!.isEmpty ? '' : '\n${record.notes}'}',
