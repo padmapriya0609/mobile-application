@@ -1847,6 +1847,217 @@ app.delete(
   },
 );
 
+function validateAppointmentBody(body) {
+  const doctorName =
+    typeof body.doctorName === 'string'
+      ? body.doctorName.trim().slice(0, 150)
+      : '';
+  const hospital =
+    typeof body.hospital === 'string'
+      ? body.hospital.trim().slice(0, 255)
+      : '';
+  const status =
+    typeof body.status === 'string' ? body.status : 'Scheduled';
+  const appointmentAtValue =
+    typeof body.appointmentAt === 'string'
+      ? new Date(body.appointmentAt)
+      : null;
+
+  if (doctorName.length < 2) {
+    return { message: 'Doctor name is required' };
+  }
+  if (!hospital) {
+    return { message: 'Hospital or clinic is required' };
+  }
+  if (
+    !appointmentAtValue ||
+    Number.isNaN(appointmentAtValue.getTime())
+  ) {
+    return { message: 'Appointment date and time are required' };
+  }
+  if (!['Scheduled', 'Completed', 'Cancelled'].includes(status)) {
+    return { message: 'Appointment status is invalid' };
+  }
+
+  return {
+    value: {
+      doctorName,
+      hospital,
+      appointmentAt:
+        appointmentAtValue.toISOString().slice(0, 19).replace('T', ' '),
+      status,
+    },
+  };
+}
+
+app.get(
+  '/children/:id/appointments',
+  authenticate,
+  async (request, response) => {
+    const childId = Number(request.params.id);
+    if (!Number.isInteger(childId) || childId < 1) {
+      return response.status(400).json({ message: 'Invalid child profile ID' });
+    }
+
+    try {
+      const [children] = await pool.execute(
+        'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+        [childId, request.parentId],
+      );
+      if (!children.length) {
+        return response.status(404).json({ message: 'Child profile not found' });
+      }
+      const [rows] = await pool.execute(
+        'SELECT id, title AS doctorName, provider AS doctorNameExtra, location AS hospital, DATE_FORMAT(appointment_at, "%Y-%m-%d %H:%i") AS appointmentAt, status FROM child_appointments WHERE child_id = ? ORDER BY appointment_at ASC, id DESC',
+        [childId],
+      );
+      const appointments = rows.map((row) => ({
+        id: row.id,
+        doctorName: row.doctorNameExtra || row.doctorName,
+        hospital: row.hospital,
+        appointmentAt: row.appointmentAt,
+        status: row.status,
+      }));
+      return response.json({ appointments });
+    } catch (error) {
+      console.error('Could not load appointments:', error);
+      return response.status(500).json({
+        message: 'Appointments could not be loaded',
+      });
+    }
+  },
+);
+
+app.post(
+  '/children/:id/appointments',
+  authenticate,
+  async (request, response) => {
+    const childId = Number(request.params.id);
+    if (!Number.isInteger(childId) || childId < 1) {
+      return response.status(400).json({ message: 'Invalid child profile ID' });
+    }
+    const validation = validateAppointmentBody(request.body);
+    if (validation.message) {
+      return response.status(422).json({ message: validation.message });
+    }
+    const value = validation.value;
+
+    try {
+      const [children] = await pool.execute(
+        'SELECT id FROM children WHERE id = ? AND parent_id = ? LIMIT 1',
+        [childId, request.parentId],
+      );
+      if (!children.length) {
+        return response.status(404).json({ message: 'Child profile not found' });
+      }
+      const [result] = await pool.execute(
+        'INSERT INTO child_appointments (child_id, title, provider, appointment_at, location, status) VALUES (?, ?, ?, ?, ?, ?)',
+        [
+          childId,
+          value.doctorName,
+          value.doctorName,
+          value.appointmentAt,
+          value.hospital,
+          value.status,
+        ],
+      );
+      return response.status(201).json({
+        message: 'Appointment added',
+        appointmentId: result.insertId,
+      });
+    } catch (error) {
+      console.error('Could not add appointment:', error);
+      return response.status(500).json({
+        message: 'Appointment could not be added',
+      });
+    }
+  },
+);
+
+app.put(
+  '/children/:childId/appointments/:appointmentId',
+  authenticate,
+  async (request, response) => {
+    const childId = Number(request.params.childId);
+    const appointmentId = Number(request.params.appointmentId);
+    if (
+      !Number.isInteger(childId) ||
+      childId < 1 ||
+      !Number.isInteger(appointmentId) ||
+      appointmentId < 1
+    ) {
+      return response.status(400).json({ message: 'Invalid appointment ID' });
+    }
+    const validation = validateAppointmentBody(request.body);
+    if (validation.message) {
+      return response.status(422).json({ message: validation.message });
+    }
+    const value = validation.value;
+
+    try {
+      const [result] = await pool.execute(
+        'UPDATE child_appointments ca JOIN children c ON c.id = ca.child_id SET ca.title = ?, ca.provider = ?, ca.appointment_at = ?, ca.location = ?, ca.status = ? WHERE ca.id = ? AND ca.child_id = ? AND c.parent_id = ?',
+        [
+          value.doctorName,
+          value.doctorName,
+          value.appointmentAt,
+          value.hospital,
+          value.status,
+          appointmentId,
+          childId,
+          request.parentId,
+        ],
+      );
+      if (result.affectedRows === 0) {
+        return response.status(404).json({
+          message: 'Appointment not found',
+        });
+      }
+      return response.json({ message: 'Appointment updated' });
+    } catch (error) {
+      console.error('Could not update appointment:', error);
+      return response.status(500).json({
+        message: 'Appointment could not be updated',
+      });
+    }
+  },
+);
+
+app.delete(
+  '/children/:childId/appointments/:appointmentId',
+  authenticate,
+  async (request, response) => {
+    const childId = Number(request.params.childId);
+    const appointmentId = Number(request.params.appointmentId);
+    if (
+      !Number.isInteger(childId) ||
+      childId < 1 ||
+      !Number.isInteger(appointmentId) ||
+      appointmentId < 1
+    ) {
+      return response.status(400).json({ message: 'Invalid appointment ID' });
+    }
+
+    try {
+      const [result] = await pool.execute(
+        'DELETE ca FROM child_appointments ca JOIN children c ON c.id = ca.child_id WHERE ca.id = ? AND ca.child_id = ? AND c.parent_id = ?',
+        [appointmentId, childId, request.parentId],
+      );
+      if (result.affectedRows === 0) {
+        return response.status(404).json({
+          message: 'Appointment not found',
+        });
+      }
+      return response.json({ message: 'Appointment deleted successfully' });
+    } catch (error) {
+      console.error('Could not delete appointment:', error);
+      return response.status(500).json({
+        message: 'Appointment could not be deleted',
+      });
+    }
+  },
+);
+
 validateConfig();
 
 app.listen(port, () => {
