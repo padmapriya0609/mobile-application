@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'symptom_severity_screen.dart';
 
 class SymptomRecord {
   const SymptomRecord({
@@ -530,23 +531,45 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
                       }).toList(),
                     ),
                     const SizedBox(height: 16),
-                    DropdownButtonFormField<String>(
-                      value: _severity,
-                      decoration: const InputDecoration(
-                        labelText: 'Severity',
-                        prefixIcon: Icon(Icons.speed_rounded),
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: 'Mild', child: Text('Mild')),
-                        DropdownMenuItem(
-                          value: 'Moderate',
-                          child: Text('Moderate'),
-                        ),
-                        DropdownMenuItem(value: 'Severe', child: Text('Severe')),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) setState(() => _severity = value);
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final result =
+                            await Navigator.of(context).push<
+                                SeverityObservationResult>(
+                          MaterialPageRoute<
+                              SeverityObservationResult>(
+                            builder: (_) => SymptomSeverityScreen(
+                              initialSeverity: _severity,
+                              initialObservationDetails:
+                                  _observationController.text,
+                              initialNotes: _notesController.text,
+                            ),
+                          ),
+                        );
+                        if (result != null) {
+                          setState(() {
+                            _severity = result.severity;
+                            _observationController.text =
+                                result.observationDetails;
+                            _notesController.text = result.notes;
+                          });
+                        }
                       },
+                      icon: const Icon(Icons.speed_rounded),
+                      label: Text(
+                        'Severity: $_severity'
+                        '${_observationController.text.isEmpty ? '' : '  |  Observations added'}',
+                      ),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.only(top: 6),
+                      child: Text(
+                        'Observations are recorded only; no diagnosis is provided.',
+                        style: TextStyle(
+                          color: Color(0xFF73849A),
+                          fontSize: 12,
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 16),
                     Row(
@@ -615,28 +638,6 @@ class _SymptomTrackerScreenState extends State<SymptomTrackerScreen> {
                         labelText: 'Symptom description',
                         alignLabelWithHint: true,
                         hintText: 'Describe how the symptoms appear',
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: _observationController,
-                      maxLines: 3,
-                      maxLength: 500,
-                      decoration: const InputDecoration(
-                        labelText: 'Observation details',
-                        alignLabelWithHint: true,
-                        hintText: 'When it started, triggers, or behavior observed',
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: _notesController,
-                      maxLines: 4,
-                      maxLength: 500,
-                      decoration: const InputDecoration(
-                        labelText: 'Notes',
-                        alignLabelWithHint: true,
-                        hintText: 'Describe symptoms or other details',
                       ),
                     ),
                     const SizedBox(height: 8),
